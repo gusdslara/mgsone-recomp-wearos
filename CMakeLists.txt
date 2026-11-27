@@ -130,15 +130,25 @@ file(GLOB RECOMP_SHARD_SRC CONFIGURE_DEPENDS
 
 set(RECOMP_MAIN_SRC "${PS1_RUNTIME_DIR}/src/recompiled_out.cpp")
 
+# Per-ABI CPU flags. arm64-v8a is the primary target (Galaxy Watch 4+ / Pixel Watch are
+# Cortex-A53/A55 class); armeabi-v7a stays for older 32-bit-only watches.
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(MGS_ARCH_FLAGS "-march=armv8-a;-mtune=cortex-a55")
+elseif(ANDROID_ABI STREQUAL "armeabi-v7a")
+    set(MGS_ARCH_FLAGS "-march=armv7-a;-mfpu=neon;-mfloat-abi=softfp")
+else()
+    set(MGS_ARCH_FLAGS "")
+endif()
+
 set_source_files_properties(
     engine/mgs_main.cpp
     engine/mgs_wear_input.c
     ${PS1_RUNTIME_SOURCES}
     PROPERTIES
-    COMPILE_OPTIONS "-O3;-g0;-march=armv7-a;-mfpu=neon;-mfloat-abi=softfp;-DNDEBUG"
+    COMPILE_OPTIONS "-O3;-g0;${MGS_ARCH_FLAGS};-DNDEBUG"
 )
 set_source_files_properties(${RECOMP_SHARD_SRC} PROPERTIES
-    COMPILE_OPTIONS "-O2;-g0;-march=armv7-a;-mfpu=neon;-mfloat-abi=softfp;-DNDEBUG"
+    COMPILE_OPTIONS "-O2;-g0;${MGS_ARCH_FLAGS};-DNDEBUG"
 )
 set_source_files_properties(${RECOMP_MAIN_SRC} PROPERTIES
     COMPILE_OPTIONS "-O0;-g0;-fno-inline-functions;-DNDEBUG"
@@ -184,4 +194,30 @@ else()
     target_link_libraries(mgsnative
         SDL3-shared
     )
+endif()
+
+# .chd -> raw .bin for the disc transfer screen (Java class com.mgsnative.wear.Chd).
+# libchdr is a git submodule (externals/libchdr), built static into libchdconv.so only.
+if(ANDROID)
+    set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
+    set(CHDR_WANT_RAW_DATA_SECTOR ON CACHE BOOL "" FORCE)
+    set(INSTALL_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+    # Keep libchdr and its deps (zstd, lzma, miniz) static without leaking the
+    # setting into other subprojects.
+    set(MGS_SAVED_BUILD_SHARED_LIBS_DEFINED FALSE)
+    if(DEFINED BUILD_SHARED_LIBS)
+        set(MGS_SAVED_BUILD_SHARED_LIBS_DEFINED TRUE)
+        set(MGS_SAVED_BUILD_SHARED_LIBS ${BUILD_SHARED_LIBS})
+    endif()
+    set(BUILD_SHARED_LIBS OFF)
+    add_subdirectory(externals/libchdr EXCLUDE_FROM_ALL)
+    if(MGS_SAVED_BUILD_SHARED_LIBS_DEFINED)
+        set(BUILD_SHARED_LIBS ${MGS_SAVED_BUILD_SHARED_LIBS})
+    else()
+        unset(BUILD_SHARED_LIBS)
+    endif()
+
+    add_library(chdconv SHARED android/wear/src/main/cpp/chd_jni.c)
+    target_compile_definitions(chdconv PRIVATE CHD_JAVA_CLASS="com/mgsnative/wear/Chd")
+    target_link_libraries(chdconv PRIVATE chdr-static)
 endif()

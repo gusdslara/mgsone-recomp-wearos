@@ -104,6 +104,11 @@ const HleConfig &getConfig();
 /// elapsed HSync time measured between completed blocking calls.
 void hle_VSync(recomp_context *ctx);
 
+/// Wake game-thread waiters blocked in hle_VSync. Call right after the host
+/// publishes a new `vsyncCounter` value. Waiters also time out after 1 ms, so a
+/// host that never calls this stays correct (just less power-efficient).
+void notifyVBlankWaiters();
+
 /// MMIO-backed PsyQ root-counter controls.
 void hle_SetRCnt(recomp_context *ctx);
 void hle_StartRCnt(recomp_context *ctx);

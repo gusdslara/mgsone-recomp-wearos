@@ -2357,6 +2357,7 @@ int main(int argc, char *argv[]) {
       // that snapshot into guest pad buffers on its own execution thread.
       irqCtrl.raiseInterrupt(ps1::IRQ_VBLANK);
       timingState.vsyncCounter.store(newCount, std::memory_order_release);
+      ps1::psyq::notifyVBlankWaiters();
       timingState.pendingVblanks.fetch_add(1, std::memory_order_release);
       if (vblankCounterMirror != 0)
         memory.write32(vblankCounterMirror, newCount);

@@ -44,6 +44,7 @@ public class WearMGSTouchOverlay extends View {
     public static native boolean nativeIsFirstPersonActive();
     public static native boolean nativeIsInCodec();
     public static native int nativeCycleScreenMode();
+    public static native void nativeSetScreenRound(boolean round);
 
     // PS1 Bitmasks (Active HIGH in Java; converted to Active LOW in native C)
     public static final int BTN_MASK_SELECT   = 0x0001; // Codec

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Per game: edit these three values. -->
+<resources>
+    <string name="app_name">Metal Gear Solid · Enviar ROM</string>
+    <string name="rominbox_game" translatable="false">Metal Gear Solid</string>
+    <color name="rominbox_accent">#7FD36B</color>
+    <bool name="rominbox_multi">true</bool>
+</resources>

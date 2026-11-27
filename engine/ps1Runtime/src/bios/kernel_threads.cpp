@@ -17,11 +17,16 @@ extern void recomp_dispatch(uint8_t *, recomp_context *, uint32_t);
 extern void recomp_resume_dispatch(uint8_t *, recomp_context *, uint32_t);
 
 namespace ps1::bios {
-#if defined(__ANDROID__) && defined(__arm__)
+#if defined(__ANDROID__) && (defined(__arm__) || defined(__aarch64__))
+// Bionic has no getcontext/makecontext/swapcontext, so Android gets a minimal
+// hand-written fiber switch that saves only the AAPCS callee-saved state.
+#define PS1_ANDROID_FIBERS 1
 namespace {
+#if defined(__arm__)
 struct alignas(8) AndroidFiberContext {
   uint32_t regs[12]{}; // r4..r11 (0..7), sp (8), lr (9), pad (10..11)
   uint64_t vfp[8]{};   // d8..d15
+  static constexpr int kArg = 0, kEntry = 1, kSp = 8, kLr = 9;
 };
 
 __attribute__((naked, target("arm"))) void android_fiber_swap(
@@ -57,6 +62,61 @@ __attribute__((naked, target("arm"))) void android_fiber_trampoline() {
       "mov lr, #0\n\t"
       "bx r5\n\t");
 }
+#else // __aarch64__
+struct alignas(16) AndroidFiberContext {
+  // x19..x28 (0..9), x29/fp (10), x30/lr (11), sp (12), d8..d15 (13..20)
+  uint64_t regs[21]{};
+  static constexpr int kArg = 0, kEntry = 1, kSp = 12, kLr = 11;
+};
+static_assert(sizeof(AndroidFiberContext) >= 21 * 8);
+
+#define PS1_A64_SAVE(base)                                                     \
+  "stp x19, x20, [" base ", #0]\n\t"                                          \
+  "stp x21, x22, [" base ", #16]\n\t"                                         \
+  "stp x23, x24, [" base ", #32]\n\t"                                         \
+  "stp x25, x26, [" base ", #48]\n\t"                                         \
+  "stp x27, x28, [" base ", #64]\n\t"                                         \
+  "stp x29, x30, [" base ", #80]\n\t"                                         \
+  "mov x9, sp\n\t"                                                            \
+  "str x9, [" base ", #96]\n\t"                                               \
+  "stp d8, d9, [" base ", #104]\n\t"                                          \
+  "stp d10, d11, [" base ", #120]\n\t"                                        \
+  "stp d12, d13, [" base ", #136]\n\t"                                        \
+  "stp d14, d15, [" base ", #152]\n\t"
+#define PS1_A64_LOAD(base)                                                     \
+  "ldp x19, x20, [" base ", #0]\n\t"                                          \
+  "ldp x21, x22, [" base ", #16]\n\t"                                         \
+  "ldp x23, x24, [" base ", #32]\n\t"                                         \
+  "ldp x25, x26, [" base ", #48]\n\t"                                         \
+  "ldp x27, x28, [" base ", #64]\n\t"                                         \
+  "ldp x29, x30, [" base ", #80]\n\t"                                         \
+  "ldr x9, [" base ", #96]\n\t"                                               \
+  "mov sp, x9\n\t"                                                            \
+  "ldp d8, d9, [" base ", #104]\n\t"                                          \
+  "ldp d10, d11, [" base ", #120]\n\t"                                        \
+  "ldp d12, d13, [" base ", #136]\n\t"                                        \
+  "ldp d14, d15, [" base ", #152]\n\t"
+
+__attribute__((naked)) void android_fiber_swap(AndroidFiberContext *from,
+                                               const AndroidFiberContext *to) {
+  asm volatile(PS1_A64_SAVE("x0") PS1_A64_LOAD("x1") "ret\n\t");
+}
+
+__attribute__((naked)) void android_fiber_set(const AndroidFiberContext *to) {
+  asm volatile(PS1_A64_LOAD("x0") "ret\n\t");
+}
+
+// First switch into a fresh fiber lands here: x19 = Fiber*, x20 = Impl::run.
+__attribute__((naked)) void android_fiber_trampoline() {
+  asm volatile(
+      "mov x0, x19\n\t"
+      "mov x29, xzr\n\t"
+      "mov x30, xzr\n\t"
+      "br x20\n\t");
+}
+#undef PS1_A64_SAVE
+#undef PS1_A64_LOAD
+#endif
 } // namespace
 #elif defined(_WIN32)
 namespace {
@@ -86,7 +146,7 @@ void *windowsRootFiber() {
 struct KernelThreads::Impl {
   recomp_context &ctx;
   struct Fiber {
-#if defined(__ANDROID__) && defined(__arm__)
+#if defined(PS1_ANDROID_FIBERS)
     AndroidFiberContext host{};
 #elif defined(__unix__) || defined(__APPLE__)
     ucontext_t host{};
@@ -159,7 +219,7 @@ struct KernelThreads::Impl {
     } catch (...) {
       self.failure = std::current_exception();
       self.current = self.root;
-#if defined(__ANDROID__) && defined(__arm__)
+#if defined(PS1_ANDROID_FIBERS)
       android_fiber_set(&self.root->host);
 #elif defined(__unix__) || defined(__APPLE__)
       setcontext(&self.root->host);
@@ -195,18 +255,20 @@ struct KernelThreads::Impl {
     Fiber &target = fibers[(address - base()) / 0xc0];
     if (ctx.mem->read32(address) != 0x4000)
       throw std::runtime_error("ChangeTh to free TCB");
-#if defined(__ANDROID__) && defined(__arm__)
+#if defined(PS1_ANDROID_FIBERS)
     if (!target.initialized) {
       target.stack.resize(1 * 1024 * 1024);
       target.owner = this;
       target.tcb = address;
       target.host = AndroidFiberContext{};
-      const uint32_t spTop =
-          (reinterpret_cast<uint32_t>(target.stack.data() + target.stack.size()) & ~15u);
-      target.host.regs[0] = reinterpret_cast<uint32_t>(&target);
-      target.host.regs[1] = reinterpret_cast<uint32_t>(&Impl::run);
-      target.host.regs[8] = spTop;
-      target.host.regs[9] = reinterpret_cast<uint32_t>(&android_fiber_trampoline);
+      const uintptr_t spTop =
+          reinterpret_cast<uintptr_t>(target.stack.data() + target.stack.size()) &
+          ~uintptr_t(15);
+      target.host.regs[AndroidFiberContext::kArg] = reinterpret_cast<uintptr_t>(&target);
+      target.host.regs[AndroidFiberContext::kEntry] = reinterpret_cast<uintptr_t>(&Impl::run);
+      target.host.regs[AndroidFiberContext::kSp] = spTop;
+      target.host.regs[AndroidFiberContext::kLr] =
+          reinterpret_cast<uintptr_t>(&android_fiber_trampoline);
       target.initialized = true;
     }
 #elif defined(__unix__) || defined(__APPLE__)
@@ -246,7 +308,7 @@ struct KernelThreads::Impl {
     metrics::count("bios.thread_switch");
     metrics::trace("bios.thread_switch",
                    {{"from", previous->tcb}, {"to", address}, {"pc", ctx.pc}});
-#if defined(__ANDROID__) && defined(__arm__)
+#if defined(PS1_ANDROID_FIBERS)
     android_fiber_swap(&previous->host, &target.host);
 #elif defined(__unix__) || defined(__APPLE__)
     if (swapcontext(&previous->host, &target.host) != 0)

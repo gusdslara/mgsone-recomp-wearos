@@ -22,7 +22,8 @@ static float    s_fppPitchDelta = 0.0f;
 static float    s_fppYawDelta = 0.0f;
 static bool     s_inFirstPerson = false;
 static bool     s_inCodec = false;
-static int      s_screenMode = 0; // 0 = Big Round (Default), 1 = 1:1 Square, 2 = Inscribed 4:3
+static volatile int  s_screenMode = 0;  // see MGSWEAR_SCREEN_* in mgs_wear_input.h
+static volatile bool s_screenRound = true; // updated from Java before the first frame
 
 void MGSWear_InitInput(void) {
     s_touchButtons = 0;
@@ -77,7 +78,11 @@ int MGSWear_GetScreenMode(void) {
 
 void MGSWear_CycleScreenMode(void) {
     s_screenMode = (s_screenMode + 1) % 3;
-    LOGI("Screen Mode switched to: %d (0=The Big One [Round 4:3], 1=4:3 Fit, 2=1:1 Square)", s_screenMode);
+    LOGI("Screen Mode switched to: %d (0=Auto/HUD lens, 1=Full 4:3, 2=Fill)", s_screenMode);
+}
+
+bool MGSWear_IsScreenRound(void) {
+    return s_screenRound;
 }
 
 #ifdef __ANDROID__
@@ -119,6 +124,14 @@ Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeIsInCodec(JNIEnv *env, jclass 
     (void)env;
     (void)clazz;
     return MGSWear_IsInCodec() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetScreenRound(JNIEnv *env, jclass clazz, jboolean round) {
+    (void)env;
+    (void)clazz;
+    s_screenRound = round ? true : false;
+    LOGI("Screen shape: %s", s_screenRound ? "round" : "square");
 }
 
 JNIEXPORT jint JNICALL __attribute__((visibility("default")))
