@@ -1,0 +1,36 @@
+// Companion phone app: sends the player's own ROM to the watch over Wi-Fi or Bluetooth.
+// applicationId MUST match the watch app's and both must be signed with the same key,
+// otherwise the Wear OS Data Layer will not deliver messages between them.
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.mgsnative.wear.companion'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.mgsnative.wear'
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Same as the watch module (:wear), whose release build has no signingConfig: sign
+            // both release APKs with the same key, or the Data Layer will not connect them.
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+}
+
+dependencies {
+    implementation 'com.google.android.gms:play-services-wearable:19.0.0'
+}

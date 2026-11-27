@@ -35,6 +35,9 @@
 #include <chrono>
 #include <filesystem>
 #include <cmath>
+#include <algorithm>
+#include <cctype>
+#include <cstring>
 #include <sys/resource.h>
 
 #include "runtime/vblank_scheduler.h"
@@ -122,6 +125,16 @@ static bool findDiscImage(std::string &disc1Path, std::string &disc2Path) {
                 if (!entry.is_regular_file(ec)) continue;
                 std::string stem = entry.path().filename().string();
                 std::string ext = entry.path().extension().string();
+                // Never take a Disc 2 image as Disc 1 ("Metal Gear" matches both discs).
+                std::string lower = stem;
+                std::transform(lower.begin(), lower.end(), lower.begin(),
+                               [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                if (lower.find("disc 2") != std::string::npos ||
+                    lower.find("disc2") != std::string::npos ||
+                    lower.find("disc_2") != std::string::npos ||
+                    lower.find("mgs2") != std::string::npos) {
+                    continue;
+                }
                 if ((ext == ".bin" || ext == ".cue" || ext == ".iso") &&
                     (stem.find("Disc 1") != std::string::npos ||
                      stem.find("disc1") != std::string::npos ||
@@ -218,7 +231,115 @@ static void applyWearPadToPs1Input(const MGSWearPadState &wearPad,
                        wearPad.right_stick_x, wearPad.right_stick_y);
 }
 
+// ---------------------------------------------------------------------------------------------
+// Wear OS presenter
+//
+// The PS1 frame (always shown at 4:3) is drawn as a grid mesh so it can be warped on round
+// panels. MGS1 places its HUD in the four corners of the frame (LIFE bar top-left, Soliton
+// radar top-right, equipped item bottom-left, weapon/ammo bottom-right). A plain 4:3 fill on a
+// round watch cuts those corners off, so in AUTO mode on round panels the corners are pulled
+// toward the centre with a smooth elliptical-grid lens:
+//     u = x * sqrt(1 - a*y^2),  v = y * sqrt(1 - a*x^2)      (x, y in [-1, 1])
+// The centre of the image stays ~1:1, the edges stay straight at the midpoints, and every
+// corner lands inside kSafeRadius of the circle. The mapping is continuous and monotonic, so
+// there are no seams, tears or per-state switches that could glitch during cutscenes/Codec.
+// ---------------------------------------------------------------------------------------------
+namespace {
 
+struct WearPresenter {
+    static constexpr int kCols = 32;
+    static constexpr int kRows = 24;
+    // Fraction of the panel radius that HUD corners must stay inside (bezel/rim margin).
+    static constexpr float kSafeRadius = 0.92f;
+
+    std::vector<SDL_Vertex> vertices;
+    std::vector<int> indices;
+    int cachedW = -1, cachedH = -1, cachedMode = -1;
+    bool cachedRound = false;
+
+    void update(int winW, int winH, int mode, bool round) {
+        if (winW == cachedW && winH == cachedH && mode == cachedMode && round == cachedRound &&
+            !vertices.empty()) {
+            return;
+        }
+        cachedW = winW;
+        cachedH = winH;
+        cachedMode = mode;
+        cachedRound = round;
+
+        const float cx = winW * 0.5f;
+        const float cy = winH * 0.5f;
+        const float radius = std::min(winW, winH) * 0.5f;
+        constexpr float kAspect = 3.0f / 4.0f; // PS1 output is always displayed 4:3
+
+        float halfW = 0.0f, halfH = 0.0f, lens = 0.0f;
+        if (mode == MGSWEAR_SCREEN_FILL) {
+            // Zoom: fill the panel height, crop the sides (HUD corners lost on round panels).
+            halfH = winH * 0.5f;
+            halfW = halfH / kAspect;
+        } else if (round && mode == MGSWEAR_SCREEN_AUTO) {
+            // HUD lens: centre shown at 0.90 R half-width (vs 0.78 R when inscribed), corners
+            // pulled inside the safe circle. 0.90 keeps the corner shear gentle (lens ~0.33).
+            halfW = radius * 0.90f;
+            halfH = halfW * kAspect;
+            const float cornerR = std::sqrt(halfW * halfW + halfH * halfH);
+            const float squeeze = (kSafeRadius * radius) / cornerR; // = sqrt(1 - lens)
+            lens = std::clamp(1.0f - squeeze * squeeze, 0.0f, 0.6f);
+        } else if (round) {
+            // FULL on round: whole 4:3 frame inscribed in the circle, nothing cut, no warp.
+            const float halfDiag = radius * 0.97f;
+            halfW = halfDiag * 0.8f; // 4:3:5 triangle
+            halfH = halfDiag * 0.6f;
+        } else {
+            // Square/rectangular panels show their corners: plain aspect-correct 4:3 fit.
+            halfW = winW * 0.5f;
+            halfH = halfW * kAspect;
+            if (halfH > winH * 0.5f) {
+                halfH = winH * 0.5f;
+                halfW = halfH / kAspect;
+            }
+        }
+
+        vertices.clear();
+        indices.clear();
+        vertices.reserve((kCols + 1) * (kRows + 1));
+        indices.reserve(kCols * kRows * 6);
+        const SDL_FColor white{1.0f, 1.0f, 1.0f, 1.0f};
+        for (int j = 0; j <= kRows; ++j) {
+            const float ty = static_cast<float>(j) / kRows;
+            const float y = ty * 2.0f - 1.0f;
+            for (int i = 0; i <= kCols; ++i) {
+                const float tx = static_cast<float>(i) / kCols;
+                const float x = tx * 2.0f - 1.0f;
+                const float u = x * std::sqrt(1.0f - lens * y * y);
+                const float v = y * std::sqrt(1.0f - lens * x * x);
+                SDL_Vertex vert{};
+                vert.position = {cx + u * halfW, cy + v * halfH};
+                vert.color = white;
+                vert.tex_coord = {tx, ty};
+                vertices.push_back(vert);
+            }
+        }
+        for (int j = 0; j < kRows; ++j) {
+            for (int i = 0; i < kCols; ++i) {
+                const int a = j * (kCols + 1) + i;
+                const int b = a + 1;
+                const int c = a + (kCols + 1);
+                const int d = c + 1;
+                indices.insert(indices.end(), {a, b, c, b, d, c});
+            }
+        }
+        LOGI("Presenter: %dx%d %s mode=%d half=%.1fx%.1f lens=%.3f", winW, winH,
+             round ? "round" : "square", mode, halfW, halfH, lens);
+    }
+
+    void draw(SDL_Renderer *renderer, SDL_Texture *texture) const {
+        SDL_RenderGeometry(renderer, texture, vertices.data(), static_cast<int>(vertices.size()),
+                           indices.data(), static_cast<int>(indices.size()));
+    }
+};
+
+} // namespace
 
 int SDL_main(int argc, char* argv[]) {
     (void)argc;
@@ -231,6 +352,8 @@ int SDL_main(int argc, char* argv[]) {
 
     // Lock orientation to portrait so SDL never rotates the EGL surface
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait");
+    // One textured mesh per frame: GLES2 is the lightest backend on Wear OS GPUs.
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengles2");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS)) {
         LOGE("SDL_Init failed: %s", SDL_GetError());
@@ -257,7 +380,11 @@ int SDL_main(int argc, char* argv[]) {
         SDL_Quit();
         return 1;
     }
-    SDL_SetRenderVSync(sdlRenderer, 0);
+    // VSync on: the 30 fps pacer below presents on every second panel refresh, which keeps
+    // frame pacing even and avoids tearing on the 60 Hz watch panel.
+    if (!SDL_SetRenderVSync(sdlRenderer, 1)) {
+        LOGI("VSync unavailable (%s); relying on the 30 fps pacer only", SDL_GetError());
+    }
 
     int winW = 480, winH = 480;
     SDL_GetWindowSizeInPixels(window, &winW, &winH);
@@ -445,7 +572,7 @@ int SDL_main(int argc, char* argv[]) {
     SDL_Texture *frameTex = SDL_CreateTexture(
         sdlRenderer, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, texW, texH);
     if (frameTex) {
-        SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_NEAREST);
+        SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_LINEAR);
     }
 
     std::vector<ps1::gpu::Color16> vramSnapshot(
@@ -463,6 +590,7 @@ int SDL_main(int argc, char* argv[]) {
     std::atomic<uint64_t> scheduledVblanks{0};
     std::mutex tickerMutex;
     std::condition_variable tickerStopped;
+    std::condition_variable vblankDue; // ticker -> host loop: a new VBlank is due
     const auto vblankPeriod = std::chrono::nanoseconds(1000000000ull / guestRefreshHz);
 
     std::thread vblankThread([&]() {
@@ -480,6 +608,7 @@ int SDL_main(int argc, char* argv[]) {
             next += vblankPeriod;
             if (next <= now) next = now + vblankPeriod;
             scheduledVblanks.fetch_add(1, std::memory_order_release);
+            vblankDue.notify_one();
         }
     });
 
@@ -512,7 +641,10 @@ int SDL_main(int argc, char* argv[]) {
     });
 
     uint64_t processedVblanks = 0;
-    uint16_t prevPressedMask = 0;
+    WearPresenter presenter;
+    constexpr auto kPresentPeriod = std::chrono::nanoseconds(1000000000ull / 30u);
+    constexpr auto kPresentSlack = std::chrono::milliseconds(3);
+    auto nextPresentAt = std::chrono::steady_clock::now();
     std::vector<int16_t> audioBuf(735 * 2);
     bool running = true;
 
@@ -586,6 +718,7 @@ int SDL_main(int argc, char* argv[]) {
 
             irqCtrl->raiseInterrupt(ps1::IRQ_VBLANK);
             timingState.vsyncCounter.store(newCount, std::memory_order_release);
+            ps1::psyq::notifyVBlankWaiters();
             timingState.pendingVblanks.fetch_add(1, std::memory_order_release);
             ++processedVblanks;
 
@@ -626,7 +759,11 @@ int SDL_main(int argc, char* argv[]) {
             spu->clearIrq();
         }
 
-        if (guestAdvanced) {
+        // 30 fps locked presentation. MGS1 gameplay itself updates every second VBlank, so
+        // presenting at 30 Hz shows every game frame while halving VRAM conversion, texture
+        // upload and GPU/compositor work on the watch. The guest still ticks at 60 Hz above.
+        const auto presentNow = std::chrono::steady_clock::now();
+        if (guestAdvanced && presentNow + kPresentSlack >= nextPresentAt) {
             ps1::gpu::GPU::DisplayState dispState{};
             const auto copyStatus = gpu->copyDisplayVRAMIfChanged(
                 vramSnapshot, lastContentRevision, &dispState);
@@ -644,7 +781,7 @@ int SDL_main(int argc, char* argv[]) {
                     frameTex = SDL_CreateTexture(
                         sdlRenderer, SDL_PIXELFORMAT_XRGB8888,
                         SDL_TEXTUREACCESS_STREAMING, texW, texH);
-                    if (frameTex) SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_NEAREST);
+                    if (frameTex) SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_LINEAR);
                 }
 
                 if (frameTex) {
@@ -673,40 +810,38 @@ int SDL_main(int argc, char* argv[]) {
                 SDL_SetRenderDrawColor(sdlRenderer, 0, 0, 0, 255);
                 SDL_RenderClear(sdlRenderer);
                 if (frameTex) {
-                    const int screenMode = MGSWear_GetScreenMode();
-                    SDL_FRect dstRect{};
-
-                    if (screenMode == 0) {
-                        // Mode 0: The Big One (Default)
-                        // Authentic 4:3 PS1 aspect ratio scaled to fill circular watch screen (zero black borders, perfectly proportioned)
-                        const float targetH = static_cast<float>(winH);
-                        const float targetW = targetH * (4.0f / 3.0f);
-                        dstRect = {
-                            (winW - targetW) * 0.5f,
-                            0.0f,
-                            targetW,
-                            targetH
-                        };
-                    } else if (screenMode == 1) {
-                        // Mode 1: Authentic 4:3 Inscribed (Fit to width, classic PS1 proportions)
-                        const float targetW = static_cast<float>(winW);
-                        const float targetH = targetW * (3.0f / 4.0f);
-                        dstRect = {
-                            0.0f,
-                            (winH - targetH) * 0.5f,
-                            targetW,
-                            targetH
-                        };
-                    } else {
-                        // Mode 2: 1:1 Square Fill (touches circular edges at 4 cardinal points)
-                        dstRect = { 0.0f, 0.0f, static_cast<float>(winW), static_cast<float>(winH) };
-                    }
-                    SDL_RenderTexture(sdlRenderer, frameTex, nullptr, &dstRect);
+                    presenter.update(winW, winH, MGSWear_GetScreenMode(), MGSWear_IsScreenRound());
+                    presenter.draw(sdlRenderer, frameTex);
                 }
                 SDL_RenderPresent(sdlRenderer);
+
+                nextPresentAt += kPresentPeriod;
+                const auto afterPresent = std::chrono::steady_clock::now();
+                if (nextPresentAt + kPresentPeriod < afterPresent) {
+                    // Fell behind (load screen, thermal throttle): re-anchor instead of bursting.
+                    nextPresentAt = afterPresent + kPresentPeriod;
+                }
             }
-        } else {
-            std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        if (!guestAdvanced) {
+            // Nothing to emulate yet. The old 200 us poll woke the CPU 5000x/s; block until
+            // the ticker publishes the next VBlank instead (at most ~1000 wake-ups/s, usually far fewer). While a CD
+            // transfer is in flight keep the short poll so sector IRQs stay prompt.
+            const bool cdBusy =
+                pacingState.cdClockDemand.load(std::memory_order_acquire) ||
+                cdromCtrl->hasInterrupt() || dma->hasInterrupt();
+            if (cdBusy) {
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+            } else {
+                // Wake on the next ticker edge, or after 1 ms so a VSync request the game
+                // thread publishes between edges is still served promptly (1000/s worst case).
+                std::unique_lock lock(tickerMutex);
+                const uint64_t dueAtWait = scheduledVblanks.load(std::memory_order_acquire);
+                vblankDue.wait_for(lock, std::chrono::milliseconds(1), [&] {
+                    return gameFinished.load(std::memory_order_acquire) ||
+                           scheduledVblanks.load(std::memory_order_acquire) != dueAtWait;
+                });
+            }
         }
     }
 

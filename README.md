@@ -24,15 +24,36 @@ Native recompilation port of **Metal Gear Solid 1 (PS1, SLUS-005.94)** specifica
 - Enter First-Person Perspective (△ or FPP view).
 - **Wrist Gyro Aiming:** Tilt your wrist naturally to look around, inspect surroundings, and aim SOCOM or Stinger missiles directly in 3D space.
 
-### 4. 📺 Authentic 4:3 Circular Presentation ("The Big One")
-- Fills the 432x432 circular display edge-to-edge preserving authentic 4:3 PS1 proportions without squashing or distortion.
+### 4. 📺 Round-aware 4:3 presentation, locked 30 fps
+- **Auto (default):** on round watches a smooth lens keeps the centre large and pulls the
+  four HUD corners (LIFE, radar, item, weapon) inside the visible circle. Square watches
+  show the whole 4:3 frame.
+- **Full 4:3:** whole frame inscribed in the circle, no warp, nothing cut.
+- **Fill:** zoom to the panel height (crops the frame edges).
+- Double-tap **CODEC** to cycle modes. Presentation is paced to 30 fps with VSync; the
+  game still ticks at 60 Hz internally.
 
 ### 5. 🛠️ Building for Wear OS
-`ash
+```bash
 cd android
-./gradlew :wear:assembleDebug
-`
-Output APK is generated at ndroid/wear/build/outputs/apk/debug/wear-debug.apk.
+./gradlew :wear:assembleDebug :companion:assembleDebug
+```
+Output APKs: `android/wear/build/outputs/apk/debug/wear-debug.apk` (watch) and
+`android/companion/build/outputs/apk/debug/companion-debug.apk` (optional phone app).
+
+### 6. 💿 Sending your discs to the watch
+No build contains game data: on first launch the watch shows a transfer screen for your own
+Metal Gear Solid (USA) discs. Send Disc 1 (and Disc 2 in the same batch, or later) as
+`.bin` + `.cue` or `.chd` (converted on the watch). Each disc is identified by its boot file
+(`SLUS_005.94` / `SLUS_007.76`) and saved as `discs/mgs1.bin` / `discs/mgs2.bin`. No internet needed:
+
+| Route | How | Speed |
+| :--- | :--- | :--- |
+| **Wi-Fi** | Phone/PC on the same Wi-Fi as the watch (router needs no internet): scan the QR, pick the files. | Fastest — use this for CD images |
+| **Watch network** | No router: long-press the QR (or tap when there is no Wi-Fi), join with QR 1, tap, open QR 2. Not every watch supports it. | Fast |
+| **Bluetooth** | Companion phone app (same package and signing key as the watch app); switches to Wi-Fi by itself when possible. | Slow for CD images |
+
+`adb push` to `/sdcard/Android/data/com.mgsnative.wear/files/discs/mgs1.bin` also works.
 
 ---
 

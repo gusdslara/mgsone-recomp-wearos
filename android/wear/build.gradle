@@ -2,10 +2,14 @@ plugins {
     id 'com.android.application'
 }
 
+// ABIs to build. Override with -Pmgs.abis=arm64-v8a for a faster single-ABI build.
+def mgsAbis = (project.findProperty('mgs.abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',')*.trim()
+
 android {
     namespace "com.mgsnative.wear"
     compileSdkVersion 34
-    ndkVersion "27.0.12077973"
+    // Override per machine with -Pmgs.ndkVersion=<version> (or in gradle.properties).
+    ndkVersion project.findProperty('mgs.ndkVersion') ?: "28.2.13676358"
 
     defaultConfig {
         applicationId "com.mgsnative.wear"
@@ -15,14 +19,15 @@ android {
         versionName "1.0.0-mgs-wear"
 
         ndk {
-            abiFilters 'armeabi-v7a'
+            // arm64-v8a first: Galaxy Watch 4+ and Pixel Watch run 64-bit; v7a for older watches.
+            abiFilters(*mgsAbis)
         }
 
         externalNativeBuild {
             cmake {
-                arguments "-DANDROID_STL=c++_static", "-DANDROID_ARM_NEON=TRUE"
+                arguments "-DANDROID_STL=c++_static"
                 cppFlags "-std=c++20 -fexceptions -frtti -O3 -DNDEBUG"
-                abiFilters 'armeabi-v7a'
+                abiFilters(*mgsAbis)
             }
         }
     }
@@ -60,4 +65,7 @@ android {
 
 dependencies {
     implementation 'androidx.core:core:1.12.0'
+    // Disc transfer screen: QR codes and the companion phone app (Wear Data Layer).
+    implementation 'com.google.zxing:core:3.5.3'
+    implementation 'com.google.android.gms:play-services-wearable:19.0.0'
 }

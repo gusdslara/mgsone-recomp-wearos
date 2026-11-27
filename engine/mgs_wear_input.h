@@ -24,6 +24,17 @@ bool MGSWear_IsInCodec(void);
 int  MGSWear_GetScreenMode(void);
 void MGSWear_CycleScreenMode(void);
 
+// Screen shape reported by Java (Configuration.isScreenRound()).
+// Round watches crop the panel corners, so the presenter pulls the PS1 HUD inward.
+bool MGSWear_IsScreenRound(void);
+
+// Screen modes:
+//   0 = Auto (default). Round: "HUD lens" - centre ~1:1, the four HUD corners (life bar,
+//       radar, item, weapon) are pulled inside the visible circle. Square: whole 4:3 frame.
+//   1 = Full 4:3 frame with nothing cropped (inscribed in the circle on round panels).
+//   2 = Fill/zoom (crops the frame edges; HUD corners are lost on round panels).
+enum { MGSWEAR_SCREEN_AUTO = 0, MGSWEAR_SCREEN_FULL = 1, MGSWEAR_SCREEN_FILL = 2 };
+
 #ifdef __cplusplus
 }
 #endif

@@ -15,3 +15,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "mgs-wearos"
 include ':wear'
+// Phone companion: sends the player's own discs to the watch (Wi-Fi or Bluetooth).
+include ':companion'

@@ -6,6 +6,8 @@
 #include "runtime/psyq/psyq_state.h"
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
+#include <mutex>
 #include <cstdlib>
 #include <fmt/format.h>
 #include <string>
@@ -13,6 +15,19 @@
 #include <vector>
 
 namespace ps1::psyq {
+
+namespace {
+// Blocking VSync used to poll every 100 us (10k wake-ups/s), which keeps a watch
+// CPU out of deep idle for the whole wait. Waiters now block on this condition
+// variable and are woken by the host VBlank edge (1 ms timeout as a safety net).
+std::mutex g_vblankWaitMutex;
+std::condition_variable g_vblankWaitCv;
+} // namespace
+
+void notifyVBlankWaiters() {
+  { std::lock_guard<std::mutex> lock(g_vblankWaitMutex); }
+  g_vblankWaitCv.notify_all();
+}
 
 // Module-level config
 static HleConfig g_cfg;
@@ -199,7 +214,17 @@ void hle_VSync(recomp_context *ctx) {
         // timeout, or the same input would replay differently after a pause.
         if (g_cfg.clockWaitCheckpoint)
           deadline += std::chrono::steady_clock::now() - checkpointStart;
-        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        // CD streaming / autonomous clock waiters need the fine-grained drain
+        // above; everything else can sleep until the next VBlank edge.
+        if (state.cdClockDemand.load(std::memory_order_acquire) ||
+            state.autonomousClockWaiters.load(std::memory_order_acquire) != 0) {
+          std::this_thread::sleep_for(std::chrono::microseconds(100));
+        } else {
+          std::unique_lock<std::mutex> lock(g_vblankWaitMutex);
+          g_vblankWaitCv.wait_for(lock, std::chrono::milliseconds(1), [&] {
+            return counter.load(std::memory_order_acquire) >= target;
+          });
+        }
       }
       const uint32_t completed = counter.load(std::memory_order_acquire);
       // PsyQ defines the non-negative return as elapsed HSync time from the

@@ -78,6 +78,15 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
         super.onCreate(savedInstanceState);
         mLibsLoaded = true;
 
+        // Tell the native presenter whether the panel is round (Galaxy Watch 4-7, Pixel Watch)
+        // or square, so the PS1 HUD corners (life bar, radar, item/weapon boxes) are pulled
+        // inside the visible circle on round panels instead of being cut off.
+        try {
+            WearMGSTouchOverlay.nativeSetScreenRound(getResources().getConfiguration().isScreenRound());
+        } catch (Throwable t) {
+            Log.w(TAG, "Could not report screen shape to native", t);
+        }
+
         // Extra: pin display rotation via WindowManager so the compositor never rotates us
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
         lp.screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
