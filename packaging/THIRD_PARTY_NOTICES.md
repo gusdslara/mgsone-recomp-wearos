@@ -61,3 +61,15 @@ No original game disc, executable image, BIOS, extracted assets, memory card
 or savestate is included. The installer requires the user's original USA
 v1.0 discs and prepares those files locally. Metal Gear Solid and its marks
 belong to their respective owners. This is an unofficial project.
+
+## Wear OS and phone companion APKs
+
+The Android builds compile the same GPL-3.0 PS1Recomp runtime and generated
+game translation with an SDL3 + OpenGL ES frontend (`engine/mgs_main.cpp`,
+`engine/mgs_wear_input.c`). They additionally include SDL 3 (zlib,
+`externals/SDL/LICENSE.txt`), libchdr with its bundled zstd, LZMA SDK and
+miniz (BSD-3-Clause / public domain / MIT, `externals/libchdr/LICENSE.txt`),
+ZXing core (Apache-2.0) for the transfer QR codes, AndroidX Core (Apache-2.0)
+and Google Play services Wearable (Android Software Development Kit License)
+for the phone-to-watch Data Layer. No disc image, BIOS or extracted asset is
+packaged; the player transfers their own discs to the watch.
