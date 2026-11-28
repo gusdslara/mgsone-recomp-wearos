@@ -1,6 +1,7 @@
 plugins {
     id 'com.android.application'
 }
+apply from: '../signing.gradle'
 
 // ABIs to build. Override with -Pmgs.abis=arm64-v8a for a faster single-ABI build.
 def mgsAbis = (project.findProperty('mgs.abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',')*.trim()
@@ -15,8 +16,8 @@ android {
         applicationId "com.mgsnative.wear"
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 1
-        versionName "1.0.0-mgs-wear"
+        versionCode 2
+        versionName "0.1.0"
 
         ndk {
             // arm64-v8a first: Galaxy Watch 4+ and Pixel Watch run 64-bit; v7a for older watches.
@@ -25,7 +26,8 @@ android {
 
         externalNativeBuild {
             cmake {
-                arguments "-DANDROID_STL=c++_static"
+                arguments "-DANDROID_STL=c++_static",
+                          "-DMGS_COMPILE_JOBS=${project.findProperty('mgs.compileJobs') ?: 0}"
                 cppFlags "-std=c++20 -fexceptions -frtti -O3 -DNDEBUG"
                 abiFilters(*mgsAbis)
             }

@@ -47,7 +47,11 @@ def source_files():
         path=ROOT/p
         if not path.is_file():continue
         generated = p.name in {'recompiled_out.cpp', 'recompiled_out.generated.h'} or p.name.startswith('recompiled_out.part')
-        if (path.is_symlink() or p.suffix.lower() in PRIVATE_SUFFIXES or generated
+        if generated:
+            # This fork tracks the generated translation in git; it is published with the
+            # tagged source tree, so the packaged source snapshot leaves it out.
+            continue
+        if (path.is_symlink() or p.suffix.lower() in PRIVATE_SUFFIXES
                 or any(x in p.parts for x in ('.local','savestates','__pycache__'))):
             raise ValueError('Unexpected private/generated source candidate: '+name)
         result.append(p)
