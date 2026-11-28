@@ -1,13 +1,15 @@
 {
   "schema": 1,
-  "version": "0.1.0-alpha.1",
-  "release_tag": "alpha.1",
+  "version": "0.1.0",
+  "release_tag": "v0.1.0",
   "channel": "public-untested-alpha",
   "validation_status": "untested",
   "prerelease": true,
   "platform": "linux-x86_64",
   "target_system": "SteamOS desktop and Steam Big Picture / Gaming Mode",
-  "required_distribution_formats": ["AppImage", "Flatpak"],
+  "required_distribution_formats": [
+    "tar.gz"
+  ],
   "supported_game": "Metal Gear Solid USA v1.0, both discs",
   "public_release_ready": true,
   "minimum_python": "3.11",
