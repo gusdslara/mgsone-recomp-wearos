@@ -6,6 +6,14 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+# The generated game translation needs ~1-2 GB of RAM per compiler process. Gradle's
+# Ninja runs one job per core, so cap compile jobs with -Pmgs.compileJobs=<n> (0 = no cap).
+set(MGS_COMPILE_JOBS 0 CACHE STRING "Maximum parallel compile jobs (0 = unlimited)")
+if(MGS_COMPILE_JOBS GREATER 0)
+    set_property(GLOBAL APPEND PROPERTY JOB_POOLS mgs_compile=${MGS_COMPILE_JOBS})
+    set(CMAKE_JOB_POOL_COMPILE mgs_compile)
+endif()
+
 # SDL3 configuration for Android Wear OS
 set(SDL_SHARED ON CACHE BOOL "" FORCE)
 set(SDL_STATIC OFF CACHE BOOL "" FORCE)

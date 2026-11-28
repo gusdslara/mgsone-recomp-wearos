@@ -4,6 +4,7 @@
 plugins {
     id 'com.android.application'
 }
+apply from: '../signing.gradle'
 
 android {
     namespace 'com.mgsnative.wear.companion'
@@ -13,15 +14,14 @@ android {
         applicationId 'com.mgsnative.wear'
         minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '1.0'
+        versionCode 2
+        versionName '0.1.0'
     }
 
     buildTypes {
         release {
             minifyEnabled false
-            // Same as the watch module (:wear), whose release build has no signingConfig: sign
-            // both release APKs with the same key, or the Data Layer will not connect them.
+            // Signed by ../signing.gradle with the same key as :wear (required by the Data Layer).
         }
     }
 
