@@ -1,4 +1,4 @@
-name: Source and runtime tests
+name: CI
 
 on:
   push:
@@ -42,6 +42,41 @@ jobs:
           path: build-ci/test-results.xml
           if-no-files-found: ignore
           retention-days: 14
+
+  android:
+    name: Android build (arm64-v8a)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.gradle', 'android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+      - name: Install NDK and CMake
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" "cmake;3.22.1" > /dev/null
+      - name: Build watch and phone APKs
+        working-directory: android
+        run: |
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+          ./gradlew --no-daemon -Pmgs.abis=arm64-v8a -Pmgs.compileJobs=3 :wear:assembleRelease :companion:assembleRelease
+      - name: Check that no game data is packaged
+        run: |
+          for apk in android/wear/build/outputs/apk/release/*.apk android/companion/build/outputs/apk/release/*.apk; do
+            if unzip -l "$apk" | grep -Ei '\.(bin|cue|iso|chd|img|mcd)$'; then echo "Game data in $apk" >&2; exit 1; fi
+          done
 
 # Public jobs never import discs or publish a generated game binary. Native
 # release builds require private retail inputs and a separate reviewed package.

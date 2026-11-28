@@ -1,0 +1,36 @@
+// Release signing shared by :wear and :companion. Both APKs use the same applicationId, and the
+// Wear OS Data Layer only connects them when they are signed with the same key.
+//
+// Key source, first match wins:
+//   1. -Pmgs.signing=/path/to/release.properties (or MGS_SIGNING_PROPERTIES env var)
+//      with storeFile, storePassword, keyAlias, keyPassword
+//   2. MGS_KEYSTORE_FILE + MGS_KEYSTORE_PASSWORD + MGS_KEY_ALIAS (+ MGS_KEY_PASSWORD) env vars (CI)
+// Without either, release builds stay unsigned (assembleRelease still succeeds).
+def signingProps = null
+def propsPath = project.findProperty('mgs.signing') ?: System.getenv('MGS_SIGNING_PROPERTIES')
+if (propsPath) {
+    def f = file(propsPath)
+    if (!f.isFile()) throw new GradleException("mgs.signing: ${f} not found")
+    signingProps = new Properties()
+    f.withInputStream { signingProps.load(it) }
+} else if (System.getenv('MGS_KEYSTORE_FILE')) {
+    signingProps = new Properties()
+    signingProps.storeFile = System.getenv('MGS_KEYSTORE_FILE')
+    signingProps.storePassword = System.getenv('MGS_KEYSTORE_PASSWORD')
+    signingProps.keyAlias = System.getenv('MGS_KEY_ALIAS')
+    signingProps.keyPassword = System.getenv('MGS_KEY_PASSWORD') ?: System.getenv('MGS_KEYSTORE_PASSWORD')
+}
+
+android {
+    if (signingProps != null) {
+        signingConfigs {
+            release {
+                storeFile file(signingProps.storeFile)
+                storePassword signingProps.storePassword
+                keyAlias signingProps.keyAlias
+                keyPassword signingProps.keyPassword
+            }
+        }
+        buildTypes.release.signingConfig signingConfigs.release
+    }
+}
