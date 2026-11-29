@@ -11,6 +11,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 USA_SHA256 = '3342f75717c5134aec832547691c2354e67a253abfcfa9e0e823e2133bb1fc32'
+ACT_CONTROL_ENTRY = 0x80026FA4
 ENTRIES = (0x8001E254, 0x8001E2E8, 0x8001E310, 0x8001E378)
 DISC_ENTRIES = (0x800C699C, 0x800C63A0, 0x800C5FD0, 0x800C76A0,
                 0x800C6E18, 0x800C7324)
@@ -68,6 +69,24 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
             '\n    if (mgsTryFastStageSync(ctx)) return;')
     if marker + hook not in sources[owners[0]]:
         edits[owners[0]] = sources[owners[0]].replace(marker, marker + hook, 1)
+    # USA GM_ActControl moves a CONTROL by its step with the map's collision;
+    # Snake's actor calls it with its own CONTROL each frame. The host sets the
+    # player's step just before it, for walking in first person
+    # (games/mgs_first_person.cpp); the retail body always runs.
+    entry = ACT_CONTROL_ENTRY
+    words = struct.unpack_from('<3I', executable.read_bytes(), entry - 0x80010000 + 2048)
+    caller, = struct.unpack_from('<I', executable.read_bytes(), 0x8005D0F4 - 0x80010000 + 2048)
+    if words != (0x27bdffa8, 0xafb1003c, 0x00808821) or caller != 0x0c000000 | (entry >> 2 & 0x3ffffff):
+        raise ValueError('GM_ActControl retail identity mismatch')
+    marker = f'    PS1_FUNCTION_TRACE_HOOK(ctx, 0x{entry:08X}u);'
+    owners = [p for p, text in sources.items() if marker in text]
+    if len(owners) != 1:
+        raise ValueError('expected one USA GM_ActControl binding')
+    hook = ('\n    extern void mgsBeforeActControl(recomp_context*);'
+            '\n    mgsBeforeActControl(ctx);')
+    current = edits.get(owners[0], sources[owners[0]])
+    if marker + hook not in current:
+        edits[owners[0]] = current.replace(marker, marker + hook, 1)
     # USA PCX uploads are synchronous HLE LoadImage calls. Retire precisely
     # their scratch allocation after the original deferred free in a burst.
     data = executable.read_bytes()

@@ -55,6 +55,7 @@ set(PS1_RUNTIME_SOURCES
     ${PS1_RUNTIME_DIR}/src/games/mgs_profile.cpp
     ${PS1_RUNTIME_DIR}/src/games/mgs_disc.cpp
     ${PS1_RUNTIME_DIR}/src/games/mgs_decomp.cpp
+    ${PS1_RUNTIME_DIR}/src/games/mgs_first_person.cpp
     ${PS1_RUNTIME_DIR}/src/games/mgs_decomp/texture.c
     ${PS1_RUNTIME_DIR}/src/games/mgs_asset_cache.cpp
     ${PS1_RUNTIME_DIR}/src/games/mgs_scene.cpp

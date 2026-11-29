@@ -154,6 +154,17 @@ Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetScreenRound(JNIEnv *env, jc
     LOGI("Screen shape: %s", s_screenRound ? "round" : "square");
 }
 
+// Walking in first person: the runtime turns this into the player's step
+// (ps1Runtime/src/games/mgs_first_person.cpp).
+void mgsSetFirstPersonWalk(float x, float y);
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetFirstPersonWalk(JNIEnv *env, jclass clazz, jfloat x, jfloat y) {
+    (void)env;
+    (void)clazz;
+    mgsSetFirstPersonWalk(x, y);
+}
+
 JNIEXPORT jint JNICALL __attribute__((visibility("default")))
 Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeGetGameState(JNIEnv *env, jclass clazz) {
     (void)env;

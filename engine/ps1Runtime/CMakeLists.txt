@@ -213,6 +213,7 @@ add_library(ps1Runtime_lib STATIC
     src/games/mgs_profile.cpp
     src/games/mgs_disc.cpp
     src/games/mgs_decomp.cpp
+    src/games/mgs_first_person.cpp
     src/games/mgs_decomp/texture.c
     src/games/mgs_asset_cache.cpp
     src/games/mgs_scene.cpp

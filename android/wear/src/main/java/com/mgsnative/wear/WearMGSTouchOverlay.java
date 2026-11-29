@@ -54,6 +54,7 @@ public class WearMGSTouchOverlay extends View {
     public static native void nativeSetScreenMode(int mode);
     public static native void nativeSetScreenRound(boolean round);
     public static native int nativeGetGameState();
+    public static native void nativeSetFirstPersonWalk(float x, float y);
 
     /** Activity side: the gyroscope lives there. */
     public interface Host {
@@ -130,8 +131,9 @@ public class WearMGSTouchOverlay extends View {
     private long lookNs;
     private final float[] lookPulse = new float[2];
     private static final int LOOK_PULSE = 80;
+    private static final float WALK_DEAD = 0.15f;
     private final Runnable lookStop = () -> {
-        if (lookPointerId >= 0 && !analogActive) setTouchLook(0f, 0f);
+        if (lookPointerId >= 0 && (!analogActive || fpsModeToggled)) setTouchLook(0f, 0f);
     };
 
     // Gyro aiming analog values when in FPS mode
@@ -205,7 +207,7 @@ public class WearMGSTouchOverlay extends View {
         this.gyroAimActive = active;
         this.gyroAimLX = lx;
         this.gyroAimLY = ly;
-        if (!analogActive && lookPointerId < 0) updateAnalogOutput(active, lx, ly);
+        if ((!analogActive || fpsModeToggled) && lookPointerId < 0) updateAnalogOutput(active, lx, ly);
     }
 
     private void performHaptic(int effectType) {
@@ -401,7 +403,8 @@ public class WearMGSTouchOverlay extends View {
             analogOriginX = analogCurrentX = x;
             analogOriginY = analogCurrentY = y;
             analogAmount = 0f;
-            updateAnalogOutput(true, 0, 0);
+            if (fpsModeToggled) setWalk(0f, 0f);
+            else updateAnalogOutput(true, 0, 0);
         }
     }
 
@@ -444,6 +447,11 @@ public class WearMGSTouchOverlay extends View {
             float amount = Math.min(dist / stickReach, 1f);
             if (amount >= 0.6f != analogAmount >= 0.6f) invalidate();  // Cross: crouch <-> dive
             analogAmount = amount;
+            if (fpsModeToggled) {
+                // In first person the stick walks; the view stays with the drag and the gyro.
+                setWalk(amount < WALK_DEAD ? 0f : adx / stickReach, amount < WALK_DEAD ? 0f : ady / stickReach);
+                return false;
+            }
             int lx = Math.round((adx / stickReach) * 127f);
             int ly = Math.round((ady / stickReach) * 127f);
             updateAnalogOutput(true, lx, ly);
@@ -473,15 +481,16 @@ public class WearMGSTouchOverlay extends View {
             analogActive = false;
             analogPointerId = -1;
             analogAmount = 0f;
+            setWalk(0f, 0f);
             if (fpsModeToggled && gyroAimActive) updateAnalogOutput(true, gyroAimLX, gyroAimLY);
-            else updateAnalogOutput(false, 0, 0);
+            else if (!fpsModeToggled || lookPointerId < 0) updateAnalogOutput(false, 0, 0);
         }
         if (pointerButtons.remove(pointerId) != null) rebuildTouchButtons();
     }
 
     /** The look stick from a drag, each axis -1..1 of a full push; the thumb stick wins. */
     private void setTouchLook(float fx, float fy) {
-        if (analogActive) return;
+        if (analogActive && !fpsModeToggled) return;
         float[] f = {fx, fy};
         int[] out = new int[2];
         for (int i = 0; i < 2; i++) {
@@ -505,6 +514,9 @@ public class WearMGSTouchOverlay extends View {
 
     private void toggleFirstPerson() {
         fpsModeToggled = !fpsModeToggled;
+        setWalk(0f, 0f);
+        // A thumb already on the stick walks from now on, rather than turning the view.
+        if (fpsModeToggled && analogActive && !gyroAimActive) updateAnalogOutput(false, 0, 0);
         if (!fpsModeToggled) {
             gyroAimActive = false;
             gyroAimLX = 0;
@@ -524,6 +536,7 @@ public class WearMGSTouchOverlay extends View {
         analogActive = false;
         analogPointerId = -1;
         analogAmount = 0f;
+        setWalk(0f, 0f);
         updateAnalogOutput(false, 0, 0);
         rebuildTouchButtons();
     }
@@ -544,6 +557,13 @@ public class WearMGSTouchOverlay extends View {
         }
         try {
             nativeSetTouchButtons(combined);
+        } catch (UnsatisfiedLinkError ignored) {}
+    }
+
+    /** Walking in first person, each axis -1..1 (x right, y down); see mgs_first_person.cpp. */
+    private void setWalk(float x, float y) {
+        try {
+            nativeSetFirstPersonWalk(x, y);
         } catch (UnsatisfiedLinkError ignored) {}
     }
 
