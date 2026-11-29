@@ -82,6 +82,7 @@ public class WearMGSTouchOverlay extends View {
     public static final int BTN_MASK_SQUARE   = 0x8000; // Shoot / Weapon Aim
 
     private static final int STATE_ARMED = 1; // MGSWEAR_STATE_ARMED
+    private static final int STATE_FIRST_PERSON = 2; // MGSWEAR_STATE_FIRST_PERSON
 
     // Controls, in Portable Ops' order.
     private static final int C_TRIANGLE = 0, C_CIRCLE = 1, C_CROSS = 2, C_SQUARE = 3, C_L = 4, C_R = 5,
@@ -143,11 +144,26 @@ public class WearMGSTouchOverlay extends View {
 
     // Game state for the icons, read from the game's RAM a few times a second.
     private int gameState = 0;
+    private long fpsToggledAt;
+    private int firstPersonLostPolls;
     private final Runnable pollState = new Runnable() {
         @Override public void run() {
             int state = 0;
             try { state = nativeGetGameState(); } catch (Throwable ignored) {}
             if (state != gameState) { gameState = state; invalidate(); }
+            // The game can leave the first-person view on its own (a scripted
+            // scene, a hit). Follow it, so the stick moves Snake again instead
+            // of walking a view that is no longer up.
+            boolean waiting = fpsModeToggled && (touchButtons & BTN_MASK_SQUARE) == 0
+                    && android.os.SystemClock.uptimeMillis() - fpsToggledAt > 1000;
+            if (waiting && (state & STATE_FIRST_PERSON) == 0) {
+                if (++firstPersonLostPolls >= 3) {
+                    firstPersonLostPolls = 0;
+                    toggleFirstPerson();
+                }
+            } else {
+                firstPersonLostPolls = 0;
+            }
             handler.postDelayed(this, 200);
         }
     };
@@ -514,6 +530,8 @@ public class WearMGSTouchOverlay extends View {
 
     private void toggleFirstPerson() {
         fpsModeToggled = !fpsModeToggled;
+        fpsToggledAt = android.os.SystemClock.uptimeMillis();
+        firstPersonLostPolls = 0;
         setWalk(0f, 0f);
         // A thumb already on the stick walks from now on, rather than turning the view.
         if (fpsModeToggled && analogActive && !gyroAimActive) updateAnalogOutput(false, 0, 0);

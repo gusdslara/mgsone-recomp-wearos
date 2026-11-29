@@ -102,6 +102,8 @@ static int MGSWear_GameState(void) {
     int state = 0;
     // Real weapons are 0..9 (SOCOM to the nikita); anything else is no weapon.
     if (weapon >= 0 && weapon < 16) state |= MGSWEAR_STATE_ARMED;
+    // GM_PlayerStatus (USA 0x800AE1C8): bit 3 while the first-person view is up.
+    if (ram[0xAE1C8] & 0x08) state |= MGSWEAR_STATE_FIRST_PERSON;
     return state;
 }
 

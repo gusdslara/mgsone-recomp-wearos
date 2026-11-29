@@ -10,6 +10,7 @@
 #include "runtime/cpu_context.h"
 #include "runtime/memory.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -23,9 +24,12 @@ constexpr uint32_t kStepX = 0x44u;               // CONTROL.step.vx
 constexpr uint32_t kStepZ = 0x48u;               // CONTROL.step.vz
 // GM_PlayerStatus while the first-person view is up (0xC009 there, 0 standing).
 constexpr uint32_t kFirstPerson = 0x8u;
-// Snake's own steps, logged on a phone: about 108 units a frame running and
-// 33 to 45 walking. The view walks a little faster than his walk at a full push.
-constexpr float kSpeed = 56.f;
+// Snake's own steps, logged on a phone: 108 units a frame running, 33 to 45
+// walking. The walk stick gives the same two paces: a light push walks, and
+// past kRunPush he runs as he does on the map view.
+constexpr float kWalk = 40.f;
+constexpr float kRun = 108.f;
+constexpr float kRunPush = 0.6f;
 
 // The walk stick, -1..1 each way (x right, y down), written by the host.
 std::atomic<float> walkX{0.f}, walkY{0.f};
@@ -55,11 +59,15 @@ void mgsBeforeActControl(recomp_context *ctx) {
     return;
   const float yaw = static_cast<float>(memory.read16(control + kRotYaw) & 4095) * (6.2831853f / 4096.f);
   const float s = std::sin(yaw), c = std::cos(yaw);
-  // Heading 0 steps toward -z and 1024 toward +x (the game's own steps); the
-  // view's right is the heading a quarter turn higher (checked in game).
-  const float forward = -y * kSpeed, right = x * kSpeed;
-  const float dx = forward * s + right * c;
-  const float dz = -forward * c + right * s;
+  // The view looks along (sin, cos) of its heading (1024 is +x, 2048 is -z)
+  // and its right is (-cos, sin): checked in game with Snake's position at
+  // several headings.
+  const float length = std::sqrt(x * x + y * y);
+  const float push = std::min(1.f, length);
+  const float pace = push >= kRunPush ? kRun : kWalk * (0.5f + 0.5f * push / kRunPush);
+  const float forward = -y / length * pace, right = x / length * pace;
+  const float dx = forward * s - right * c;
+  const float dz = forward * c + right * s;
   memory.write16(control + kStepX, static_cast<uint16_t>(static_cast<int16_t>(std::lround(dx))));
   memory.write16(control + kStepZ, static_cast<uint16_t>(static_cast<int16_t>(std::lround(dz))));
 }

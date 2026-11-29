@@ -33,7 +33,7 @@ bool MGSWear_IsScreenRound(void);
 void MGSWear_SetRam(const uint8_t *ram);
 
 // Game state bits for the overlay's icons (nativeGetGameState).
-enum { MGSWEAR_STATE_ARMED = 1 };
+enum { MGSWEAR_STATE_ARMED = 1, MGSWEAR_STATE_FIRST_PERSON = 2 };
 
 // Screen modes:
 //   0 = Auto (default). Round: "HUD lens" - centre ~1:1, the four HUD corners (life bar,
