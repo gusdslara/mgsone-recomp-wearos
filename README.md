@@ -74,6 +74,10 @@ connection is needed:
 | **Watch network** | No router: long-press the QR (or tap when there is no Wi-Fi), join with QR 1, tap, open QR 2. Not every watch supports it. | Fast |
 | **Bluetooth** | Companion phone app; it switches to Wi-Fi by itself when possible. | Slow for CD images |
 
+The transfer keeps running with the screen off or the watch or phone locked (foreground services hold
+wake and Wi-Fi locks), and an interrupted upload resumes where it stopped, over Wi-Fi or Bluetooth. Without a Wi-Fi address for 10 seconds the watch starts its own
+network by itself; Wear OS may still switch Wi-Fi back on while it is charging or not connected to its phone.
+
 `adb push <disc1>.bin /sdcard/Android/data/com.mgsnative.wear/files/discs/mgs1.bin` also works.
 
 ## Wear OS features
