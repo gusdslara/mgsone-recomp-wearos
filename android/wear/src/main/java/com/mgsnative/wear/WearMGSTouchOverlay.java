@@ -123,6 +123,17 @@ public class WearMGSTouchOverlay extends View {
     private float analogAmount;          // 0..1, how far it is pushed
     private int analogPointerId = -1;
 
+    // First person: a drag on the right of the screen looks around, as a phone shooter does. The
+    // drag's speed becomes the look stick (the same pulsed response as the gyro aim).
+    private int lookPointerId = -1;
+    private float lookX, lookY;
+    private long lookNs;
+    private final float[] lookPulse = new float[2];
+    private static final int LOOK_PULSE = 80;
+    private final Runnable lookStop = () -> {
+        if (lookPointerId >= 0 && !analogActive) setTouchLook(0f, 0f);
+    };
+
     // Gyro aiming analog values when in FPS mode
     private boolean gyroAimActive = false;
     private int gyroAimLX = 0;
@@ -194,7 +205,7 @@ public class WearMGSTouchOverlay extends View {
         this.gyroAimActive = active;
         this.gyroAimLX = lx;
         this.gyroAimLY = ly;
-        if (!analogActive) updateAnalogOutput(active, lx, ly);
+        if (!analogActive && lookPointerId < 0) updateAnalogOutput(active, lx, ly);
     }
 
     private void performHaptic(int effectType) {
@@ -376,6 +387,14 @@ public class WearMGSTouchOverlay extends View {
             performHaptic(c <= C_SQUARE ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_TICK);
             return;
         }
+        if (fpsModeToggled && x >= stickSplit && lookPointerId < 0) {
+            lookPointerId = pointerId;
+            lookX = x;
+            lookY = y;
+            lookNs = System.nanoTime();
+            lookPulse[0] = lookPulse[1] = 0f;
+            return;
+        }
         if (x < stickSplit && !analogActive) {
             analogActive = true;
             analogPointerId = pointerId;
@@ -396,6 +415,20 @@ public class WearMGSTouchOverlay extends View {
                 openMenu();
                 return true;
             }
+            return false;
+        }
+        if (pointerId == lookPointerId) {
+            long now = System.nanoTime();
+            float seconds = Math.max(0.004f, (now - lookNs) * 1e-9f);
+            float dx = x - lookX, dy = y - lookY;
+            lookX = x;
+            lookY = y;
+            lookNs = now;
+            // A drag of one screen radius a second is a full push of the look stick.
+            float r = Math.min(getWidth(), getHeight()) / 2f;
+            setTouchLook(dx / seconds / r, dy / seconds / r);
+            handler.removeCallbacks(lookStop);
+            handler.postDelayed(lookStop, 70);
             return false;
         }
         if (pointerId == analogPointerId && analogActive) {
@@ -431,6 +464,11 @@ public class WearMGSTouchOverlay extends View {
 
     private void handleTouchUp(int pointerId) {
         swipes.remove(pointerId);
+        if (pointerId == lookPointerId) {
+            lookPointerId = -1;
+            handler.removeCallbacks(lookStop);
+            setTouchLook(0f, 0f);
+        }
         if (pointerId == analogPointerId) {
             analogActive = false;
             analogPointerId = -1;
@@ -439,6 +477,30 @@ public class WearMGSTouchOverlay extends View {
             else updateAnalogOutput(false, 0, 0);
         }
         if (pointerButtons.remove(pointerId) != null) rebuildTouchButtons();
+    }
+
+    /** The look stick from a drag, each axis -1..1 of a full push; the thumb stick wins. */
+    private void setTouchLook(float fx, float fy) {
+        if (analogActive) return;
+        float[] f = {fx, fy};
+        int[] out = new int[2];
+        for (int i = 0; i < 2; i++) {
+            float magnitude = Math.min(Math.abs(f[i]) * 127f, 127f);
+            if (magnitude >= LOOK_PULSE) {
+                out[i] = Math.round(Math.signum(f[i]) * magnitude);
+                lookPulse[i] = 0f;
+            } else {
+                lookPulse[i] += magnitude / LOOK_PULSE;
+                if (lookPulse[i] >= 1f) {
+                    lookPulse[i] -= 1f;
+                    out[i] = Math.round(Math.signum(f[i]) * LOOK_PULSE);
+                }
+            }
+        }
+        boolean active = out[0] != 0 || out[1] != 0;
+        if (active) updateAnalogOutput(true, out[0], out[1]);
+        else if (fpsModeToggled && gyroAimActive) updateAnalogOutput(true, gyroAimLX, gyroAimLY);
+        else updateAnalogOutput(false, 0, 0);
     }
 
     private void toggleFirstPerson() {
@@ -455,6 +517,8 @@ public class WearMGSTouchOverlay extends View {
     }
 
     private void releaseAll() {
+        lookPointerId = -1;
+        handler.removeCallbacks(lookStop);
         pointerButtons.clear();
         swipes.clear();
         analogActive = false;
