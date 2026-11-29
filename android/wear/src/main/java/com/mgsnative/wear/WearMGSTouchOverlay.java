@@ -260,8 +260,10 @@ public class WearMGSTouchOverlay extends View {
             place(C_CROSS, dx, dy + spread, face);
             place(C_SQUARE, dx - spread, dy, face);
             float shoulder = face * 0.95f, small = face * 0.6f;
-            place(C_L, left + shoulder * 1.6f, top + shoulder * 1.4f, shoulder);
-            place(C_R, right - shoulder * 1.6f, top + shoulder * 1.4f, shoulder);
+            // A little down from the corners, where the game's HUD sits.
+            float shoulderY = top + shoulder * 1.4f + unit * 0.2f;
+            place(C_L, left + shoulder * 1.6f, shoulderY, shoulder);
+            place(C_R, right - shoulder * 1.6f, shoulderY, shoulder);
             place(C_SELECT, w / 2f - small * 3f, top + small * 1.6f, small);
             place(C_MENU, w / 2f, top + small * 1.6f, small);
             place(C_START, w / 2f + small * 3f, top + small * 1.6f, small);

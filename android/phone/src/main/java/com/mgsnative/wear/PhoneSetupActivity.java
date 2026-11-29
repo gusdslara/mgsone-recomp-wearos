@@ -142,7 +142,9 @@ public class PhoneSetupActivity extends Activity {
         pick.setEnabled(false);
         final boolean pt = pt();
         new Thread(() -> {
-            File staging = new File(getCacheDir(), "staging");
+            // Staged beside the disc folder: installing renames, which only works on one filesystem.
+            File target = MgsLauncherActivity.discDir(this);
+            File staging = new File(target.getParentFile(), "staging");
             deleteTree(staging);
             staging.mkdirs();
             List<File> staged = new ArrayList<>();
@@ -173,7 +175,6 @@ public class PhoneSetupActivity extends Activity {
                                  : "None of the chosen files is a disc image.", true);
                 } else {
                     setStatus(pt ? "Conferindo o disco..." : "Checking the disc...", false);
-                    File target = MgsLauncherActivity.discDir(this);
                     target.mkdirs();
                     RomInboxConfig.install(staged, target, pct ->
                             setStatus((pt ? "Instalando " : "Installing ") + pct + "%", false));
@@ -184,8 +185,8 @@ public class PhoneSetupActivity extends Activity {
                     }
                 }
             } catch (RomInbox.Refused refused) {
-                setStatus(pt ? "Este não é o Metal Gear Solid (USA), ou o arquivo está incompleto."
-                             : "This is not Metal Gear Solid (USA), or the file is incomplete.", true);
+                android.util.Log.w("PhoneSetup", "disc refused: " + refused.key);
+                setStatus(Page.t(pt ? "pt" : "en", refused.key), true);
             } catch (Exception e) {
                 setStatus((pt ? "Não foi possível copiar: " : "Could not copy: ") + e.getMessage(), true);
             } finally {
