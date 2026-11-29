@@ -1,13 +1,12 @@
 package com.mgsnative.wear;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.RadialGradient;
 import android.graphics.RectF;
-import android.graphics.Shader;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
@@ -16,22 +15,29 @@ import android.view.MotionEvent;
 import android.view.View;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
- * Metal Gear Solid 1 - Custom Wear OS Touch Overlay
+ * Metal Gear Solid 1 touch controls, for a watch (round or square face) and for a phone held
+ * sideways. Drawn the same way as Portable Ops' on-screen controls: no disc behind a button, only
+ * a faint ring, the icon of what the button does in the game now and the PlayStation symbol small
+ * at its corner.
  *
- * Minimalist PlayStation HUD:
- * - Top: ONLY "CODEC" text (Select)
- * - Upper-Left: ONLY "L" icon (Item menu / equip - L2)
- * - Upper-Right: ONLY "R" icon (Weapon menu / equip - R2)
- * - Action buttons on right edge:
- *     □ (Square): Weapon aim / Shoot / Choke
- *     ○ (Circle): Punch combo / Choke / Confirm / Actions
- *     ✕ (Cross): Crouch / Crawl / Cancel
- * - Bottom: △ (Triangle) — TOGGLE for 1st-Person Mode (Gyroscope aim + Shoot with □)
- * - Entire left area: Floating Virtual Analog Stick (locked against Wear OS swipe gestures)
- * - 3 taps with 2 fingers = START
+ * <p>Watch layout, around the bezel: SELECT (Codec) and START at the top, L (items) and R (weapons)
+ * at the upper corners, Square, Circle and Cross down the right edge, Triangle (first person) at
+ * the bottom. Phone layout: the PlayStation diamond at the bottom right, L and R at the top
+ * corners, SELECT and START at the top centre.
+ *
+ * <p>The left of the screen is a floating stick: it appears where the thumb lands and stays there
+ * while the thumb is down; lifted and put down again, it appears under the thumb anew.
+ *
+ * <p>Icons follow the game: Square is a fist bare-handed and a pistol firing once a weapon is
+ * equipped; Cross is a crouch, and a dive while Snake runs. Triangle toggles first person, where
+ * the gyroscope aims (WearMGSActivity).
+ *
+ * <p>Menu: swipe up from the bottom rim of a watch (the handle drawn there), or the menu button on
+ * a phone. Picture mode, gyro aim, START. Three quick taps with two fingers also press START.
  */
 public class WearMGSTouchOverlay extends View {
 
@@ -44,7 +50,17 @@ public class WearMGSTouchOverlay extends View {
     public static native boolean nativeIsFirstPersonActive();
     public static native boolean nativeIsInCodec();
     public static native int nativeCycleScreenMode();
+    public static native int nativeGetScreenMode();
+    public static native void nativeSetScreenMode(int mode);
     public static native void nativeSetScreenRound(boolean round);
+    public static native int nativeGetGameState();
+
+    /** Activity side: the gyroscope lives there. */
+    public interface Host {
+        boolean gyroEnabled();
+        void setGyroEnabled(boolean on);
+        void onFpsModeToggled(boolean on);
+    }
 
     // PS1 Bitmasks (Active HIGH in Java; converted to Active LOW in native C)
     public static final int BTN_MASK_SELECT   = 0x0001; // Codec
@@ -64,44 +80,68 @@ public class WearMGSTouchOverlay extends View {
     public static final int BTN_MASK_CROSS    = 0x4000; // Crouch / Crawl
     public static final int BTN_MASK_SQUARE   = 0x8000; // Shoot / Weapon Aim
 
-    // Authentic Metal Gear Solid & PlayStation Color Palette
-    public static final int COLOR_TACTICAL_GREEN = Color.rgb(72, 219, 137);
-    public static final int COLOR_CODEC_AMBER    = Color.rgb(255, 179, 0);
-    public static final int COLOR_WEAPON_RED     = Color.rgb(255, 75, 75);
-    public static final int COLOR_ITEM_BLUE      = Color.rgb(64, 158, 255);
-    public static final int COLOR_CROSS          = Color.rgb(91, 134, 229);
-    public static final int COLOR_SQUARE         = Color.rgb(243, 104, 224);
-    public static final int COLOR_CIRCLE         = Color.rgb(255, 71, 87);
-    public static final int COLOR_TRIANGLE       = Color.rgb(46, 213, 115);
+    private static final int STATE_ARMED = 1; // MGSWEAR_STATE_ARMED
 
-    // Paints
-    private final Paint paintArc = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint paintText = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint paintSymbol = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint paintIconBg = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint paintPrintVignette = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private final Paint paintAnalog = new Paint(Paint.ANTI_ALIAS_FLAG);
+    // Controls, in Portable Ops' order.
+    private static final int C_TRIANGLE = 0, C_CIRCLE = 1, C_CROSS = 2, C_SQUARE = 3, C_L = 4, C_R = 5,
+            C_START = 6, C_SELECT = 7, C_MENU = 8, C_COUNT = 9;
+    private static final int[] MASKS = {BTN_MASK_TRIANGLE, BTN_MASK_CIRCLE, BTN_MASK_CROSS, BTN_MASK_SQUARE,
+            BTN_MASK_L2, BTN_MASK_R2, BTN_MASK_START, BTN_MASK_SELECT, 0};
+    // The PlayStation symbols' colours (Triangle, Circle, Cross, Square).
+    private static final int[] SYMBOL_COLOURS = {Color.rgb(46, 213, 115), Color.rgb(255, 71, 87),
+            Color.rgb(91, 134, 229), Color.rgb(243, 104, 224)};
 
-    private final RectF ovalBounds = new RectF();
-    private final Path trianglePath = new Path();
+    private final float[] cx = new float[C_COUNT];
+    private final float[] cy = new float[C_COUNT];
+    private final float[] cr = new float[C_COUNT];
+    private boolean round = true;       // a watch face (round or square): the bezel layout
+    private float stickReach;           // the stick's reach from where the thumb landed
+    private float stickSplit;           // x: fingers landing left of it are for the stick
+    private float swipeFrom, swipeHalf, swipePull; // the menu swipe from the bottom rim
+
+    private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint icon = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Path path = new Path();
+    private final RectF rowRect = new RectF();
     private final Handler handler = new Handler(Looper.getMainLooper());
     private Vibrator vibrator;
+    private final SharedPreferences prefs;
+    private Host host;
 
     private int touchButtons = 0;
     private int pulseButtons = 0;
     private boolean fpsModeToggled = false;
     private final Map<Integer, Integer> pointerButtons = new HashMap<>();
+    private final Map<Integer, float[]> swipes = new HashMap<>(); // pointer -> start x, y
 
-    // Analog stick tracking (left half of screen)
+    // Floating stick
     private boolean analogActive = false;
     private float analogOriginX, analogOriginY;
     private float analogCurrentX, analogCurrentY;
+    private float analogAmount;          // 0..1, how far it is pushed
     private int analogPointerId = -1;
 
     // Gyro aiming analog values when in FPS mode
     private boolean gyroAimActive = false;
     private int gyroAimLX = 0;
     private int gyroAimLY = 0;
+
+    // Game state for the icons, read from the game's RAM a few times a second.
+    private int gameState = 0;
+    private final Runnable pollState = new Runnable() {
+        @Override public void run() {
+            int state = 0;
+            try { state = nativeGetGameState(); } catch (Throwable ignored) {}
+            if (state != gameState) { gameState = state; invalidate(); }
+            handler.postDelayed(this, 200);
+        }
+    };
+
+    // Menu
+    private boolean menuOpen;
+    private boolean menuDownSeen;
 
     // 2-finger multi-tap detection (3 taps with 2 fingers = START)
     private int twoFingerTapCount = 0;
@@ -110,34 +150,33 @@ public class WearMGSTouchOverlay extends View {
     private long twoFingerDownTime = 0;
     private static final long TWO_FINGER_TAP_MAX_HOLD_MS = 350;
     private static final long TWO_FINGER_MULTI_TAP_WINDOW_MS = 650;
-    private long lastCodecTapTime = 0;
 
     public WearMGSTouchOverlay(Context context) {
         super(context);
-        init();
+        prefs = context.getSharedPreferences("mgs_controls", Context.MODE_PRIVATE);
+        if (context instanceof Host) host = (Host) context;
+        setWillNotDraw(false);
+        vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        ring.setStyle(Paint.Style.STROKE);
+        icon.setStyle(Paint.Style.STROKE);
+        icon.setStrokeCap(Paint.Cap.ROUND);
+        icon.setStrokeJoin(Paint.Join.ROUND);
+        text.setTextAlign(Paint.Align.CENTER);
+        text.setFakeBoldText(true);
+        fill.setStyle(Paint.Style.FILL);
+        try { nativeSetScreenMode(prefs.getInt("screen_mode", 0)); } catch (Throwable ignored) {}
     }
 
-    private void init() {
-        setWillNotDraw(false);
-        vibrator = (Vibrator) getContext().getSystemService(Context.VIBRATOR_SERVICE);
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        handler.post(pollState);
+    }
 
-        paintArc.setStyle(Paint.Style.STROKE);
-        paintArc.setStrokeCap(Paint.Cap.ROUND);
-
-        paintText.setTextAlign(Paint.Align.CENTER);
-        paintText.setFakeBoldText(true);
-        paintText.setShadowLayer(5f, 0f, 2f, Color.argb(200, 0, 0, 0));
-
-        paintSymbol.setStyle(Paint.Style.STROKE);
-        paintSymbol.setStrokeWidth(4.5f);
-        paintSymbol.setStrokeCap(Paint.Cap.ROUND);
-        paintSymbol.setStrokeJoin(Paint.Join.ROUND);
-        paintSymbol.setShadowLayer(5f, 0f, 2f, Color.argb(200, 0, 0, 0));
-
-        paintIconBg.setStyle(Paint.Style.FILL);
-        paintIconBg.setColor(Color.argb(195, 10, 14, 18));
-
-        paintAnalog.setStyle(Paint.Style.FILL);
+    @Override
+    protected void onDetachedFromWindow() {
+        handler.removeCallbacks(pollState);
+        super.onDetachedFromWindow();
     }
 
     public boolean isFpsModeToggled() {
@@ -149,17 +188,13 @@ public class WearMGSTouchOverlay extends View {
             this.gyroAimActive = false;
             this.gyroAimLX = 0;
             this.gyroAimLY = 0;
-            if (!analogActive) {
-                updateAnalogOutput(false, 0, 0);
-            }
+            if (!analogActive) updateAnalogOutput(false, 0, 0);
             return;
         }
         this.gyroAimActive = active;
         this.gyroAimLX = lx;
         this.gyroAimLY = ly;
-        if (!analogActive) {
-            updateAnalogOutput(active, lx, ly);
-        }
+        if (!analogActive) updateAnalogOutput(active, lx, ly);
     }
 
     private void performHaptic(int effectType) {
@@ -185,27 +220,76 @@ public class WearMGSTouchOverlay extends View {
         }, durationMs);
     }
 
+    // ------------------------------------------------------------------ layout
+
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        float margin = 6f;
-        ovalBounds.set(margin, margin, w - margin, h - margin);
-
-        RadialGradient vignette = new RadialGradient(
-                w / 2f, h / 2f, Math.min(w, h) / 2f,
-                new int[]{Color.argb(130, 10, 15, 12), Color.argb(220, 5, 8, 7)},
-                new float[]{0.45f, 1.0f},
-                Shader.TileMode.CLAMP
-        );
-        paintPrintVignette.setShader(vignette);
+        layoutControls(w, h);
     }
+
+    private void place(int c, float x, float y, float r) { cx[c] = x; cy[c] = y; cr[c] = r; }
+
+    private void layoutControls(float w, float h) {
+        round = Math.max(w, h) / Math.max(1f, Math.min(w, h)) < 1.2f;
+        if (round) {
+            float mx = w / 2f, my = h / 2f, r = Math.min(mx, my);
+            float face = r * 0.135f, shoulder = face * 0.9f, small = face * 0.72f;
+            place(C_SQUARE, mx + 0.78f * r, my - 0.21f * r, face);
+            place(C_CIRCLE, mx + 0.80f * r, my + 0.17f * r, face);
+            place(C_CROSS, mx + 0.57f * r, my + 0.55f * r, face);
+            place(C_TRIANGLE, mx, my + 0.70f * r, face);
+            place(C_L, mx - 0.58f * r, my - 0.58f * r, shoulder);
+            place(C_R, mx + 0.58f * r, my - 0.58f * r, shoulder);
+            place(C_SELECT, mx - 0.20f * r, my - 0.80f * r, small);
+            place(C_START, mx + 0.20f * r, my - 0.80f * r, small);
+            place(C_MENU, -1e6f, -1e6f, 0f);  // the swipe opens the menu
+            stickReach = 0.30f * r;
+            stickSplit = mx + 0.05f * r;
+            swipeFrom = my + 0.87f * r;
+            swipeHalf = 0.45f * r;
+            swipePull = 0.25f * r;
+        } else {
+            // A phone held sideways: the short side is what the thumbs span.
+            float unit = Math.min(h, w * 9f / 16f);
+            float face = unit * 0.075f, spread = face * 1.55f, margin = Math.min(w, h) * 0.02f;
+            float right = w - margin, top = margin, left = margin, bottom = h - margin;
+            float dx = right - spread - face * 1.3f, dy = bottom - spread - face * 1.3f;
+            place(C_TRIANGLE, dx, dy - spread, face);
+            place(C_CIRCLE, dx + spread, dy, face);
+            place(C_CROSS, dx, dy + spread, face);
+            place(C_SQUARE, dx - spread, dy, face);
+            float shoulder = face * 0.95f, small = face * 0.6f;
+            place(C_L, left + shoulder * 1.6f, top + shoulder * 1.4f, shoulder);
+            place(C_R, right - shoulder * 1.6f, top + shoulder * 1.4f, shoulder);
+            place(C_SELECT, w / 2f - small * 3f, top + small * 1.6f, small);
+            place(C_MENU, w / 2f, top + small * 1.6f, small);
+            place(C_START, w / 2f + small * 3f, top + small * 1.6f, small);
+            stickReach = unit * 0.13f;
+            stickSplit = left + (right - left) * 0.45f;
+            swipeFrom = 0f;
+        }
+    }
+
+    private int controlAt(float x, float y, boolean faceOnly) {
+        int best = -1;
+        float bestDistance = 0f;
+        int last = faceOnly ? C_SQUARE : C_COUNT - 1;
+        for (int c = 0; c <= last; c++) {
+            if (cr[c] <= 0f) continue;
+            float d = (float) Math.hypot(x - cx[c], y - cy[c]) / cr[c];
+            if (d > 1.35f) continue;  // a thumb is wider than its aim
+            if (best < 0 || d < bestDistance) { best = c; bestDistance = d; }
+        }
+        return best;
+    }
+
+    // ------------------------------------------------------------------ touch
 
     @Override
     public boolean onTouchEvent(MotionEvent event) {
-        // Prevent Wear OS swipe-to-dismiss gesture from taking over touch events
-        if (getParent() != null) {
-            getParent().requestDisallowInterceptTouchEvent(true);
-        }
+        // Keep Wear OS' swipe-to-dismiss away from the game.
+        if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
 
         int action = event.getActionMasked();
         int actionIndex = event.getActionIndex();
@@ -213,37 +297,31 @@ public class WearMGSTouchOverlay extends View {
         int pointerCount = event.getPointerCount();
         long now = System.currentTimeMillis();
 
-        float w = getWidth();
-        float h = getHeight();
-        float cx = w / 2f;
-        float cy = h / 2f;
-        float r = Math.min(cx, cy);
-
-        // Detect 2-finger taps (3 taps with 2 fingers = START)
-        if (action == MotionEvent.ACTION_POINTER_DOWN && pointerCount == 2) {
-            twoFingerDownActive = true;
-            twoFingerDownTime = now;
-            pointerButtons.clear();
-            if (analogActive) {
-                analogActive = false;
-                analogPointerId = -1;
-                updateAnalogOutput(gyroAimActive, gyroAimLX, gyroAimLY);
+        if (menuOpen) {
+            if (action == MotionEvent.ACTION_DOWN) menuDownSeen = true;
+            if (action == MotionEvent.ACTION_UP && menuDownSeen) {
+                menuDownSeen = false;
+                menuTap(event.getX(actionIndex), event.getY(actionIndex));
             }
-            rebuildTouchButtons();
-            invalidate();
             return true;
         }
 
+        // Two fingers at once: a tap with both (three in a row = START).
+        if (action == MotionEvent.ACTION_POINTER_DOWN && pointerCount == 2 && pointerButtons.isEmpty()
+                && !analogActive) {
+            twoFingerDownActive = true;
+            twoFingerDownTime = now;
+            swipes.clear();
+            invalidate();
+            return true;
+        }
         if (twoFingerDownActive) {
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 twoFingerDownActive = false;
                 if (now - twoFingerDownTime <= TWO_FINGER_TAP_MAX_HOLD_MS) {
-                    if (now - lastTwoFingerTapTime > TWO_FINGER_MULTI_TAP_WINDOW_MS) {
-                        twoFingerTapCount = 0;
-                    }
+                    if (now - lastTwoFingerTapTime > TWO_FINGER_MULTI_TAP_WINDOW_MS) twoFingerTapCount = 0;
                     twoFingerTapCount++;
                     lastTwoFingerTapTime = now;
-
                     if (twoFingerTapCount == 3) {
                         twoFingerTapCount = 0;
                         performHaptic(VibrationEffect.EFFECT_HEAVY_CLICK);
@@ -256,177 +334,137 @@ public class WearMGSTouchOverlay extends View {
 
         switch (action) {
             case MotionEvent.ACTION_DOWN:
-            case MotionEvent.ACTION_POINTER_DOWN: {
-                float x = event.getX(actionIndex);
-                float y = event.getY(actionIndex);
-                handleTouchDown(pointerId, x, y, cx, cy, r);
+            case MotionEvent.ACTION_POINTER_DOWN:
+                handleTouchDown(pointerId, event.getX(actionIndex), event.getY(actionIndex));
                 break;
-            }
-            case MotionEvent.ACTION_MOVE: {
+            case MotionEvent.ACTION_MOVE:
                 for (int i = 0; i < pointerCount; i++) {
-                    int pId = event.getPointerId(i);
-                    float x = event.getX(i);
-                    float y = event.getY(i);
-                    handleTouchMove(pId, x, y, cx, cy, r);
+                    if (handleTouchMove(event.getPointerId(i), event.getX(i), event.getY(i))) return true;
                 }
                 break;
-            }
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_POINTER_UP:
-            case MotionEvent.ACTION_CANCEL: {
+            case MotionEvent.ACTION_CANCEL:
                 handleTouchUp(pointerId);
                 break;
-            }
         }
-
         invalidate();
         return true;
     }
 
-    private void handleTouchDown(int pointerId, float x, float y, float cx, float cy, float r) {
-        float hitThreshold = r * 0.23f;
-
-        // Button positions
-        float codecX = cx,                   codecY = cy - r * 0.82f;
-        float lItemX = cx - r * 0.62f,       lItemY = cy - r * 0.58f;
-        float rWeapX = cx + r * 0.62f,       rWeapY = cy - r * 0.58f;
-        float sqX    = cx + r * 0.78f,       sqY    = cy - r * 0.20f;
-        float cirX   = cx + r * 0.80f,       cirY   = cy + r * 0.18f;
-        float crossX = cx + r * 0.58f,       crossY = cy + r * 0.58f;
-        float triX   = cx,                   triY   = cy + r * 0.80f;
-
-        // 1. Top: CODEC (Select) - Double tap toggles Screen Mode (Big Round [Default] / 1:1 / 4:3)
-        if (Math.hypot(x - codecX, y - codecY) <= hitThreshold || (y < cy - r * 0.65f && Math.abs(x - cx) < r * 0.40f)) {
-            long now = System.currentTimeMillis();
-            if (now - lastCodecTapTime < 380) {
-                lastCodecTapTime = 0;
-                try {
-                    nativeCycleScreenMode();
-                    performHaptic(VibrationEffect.EFFECT_HEAVY_CLICK);
-                } catch (Throwable ignored) {}
-                return;
-            }
-            lastCodecTapTime = now;
-            pointerButtons.put(pointerId, BTN_MASK_SELECT);
+    private void handleTouchDown(int pointerId, float x, float y) {
+        float w = getWidth();
+        // The bottom rim of a watch: a swipe up from here opens the menu.
+        if (round && swipeFrom > 0f && y >= swipeFrom && Math.abs(x - w / 2f) <= swipeHalf) {
+            swipes.put(pointerId, new float[]{x, y});
+            return;
+        }
+        int c = controlAt(x, y, false);
+        if (c == C_MENU) {
+            openMenu();
+            return;
+        }
+        if (c == C_TRIANGLE) {
+            toggleFirstPerson();
+            return;
+        }
+        if (c >= 0) {
+            pointerButtons.put(pointerId, MASKS[c]);
             rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_CLICK);
+            performHaptic(c <= C_SQUARE ? VibrationEffect.EFFECT_CLICK : VibrationEffect.EFFECT_TICK);
             return;
         }
-
-        // 2. Upper-Left: L (Items Menu)
-        if (Math.hypot(x - lItemX, y - lItemY) <= hitThreshold) {
-            pointerButtons.put(pointerId, BTN_MASK_L2);
-            rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_TICK);
-            return;
-        }
-
-        // 3. Upper-Right: R (Weapons Menu)
-        if (Math.hypot(x - rWeapX, y - rWeapY) <= hitThreshold) {
-            pointerButtons.put(pointerId, BTN_MASK_R2);
-            rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_TICK);
-            return;
-        }
-
-        // 4. Action: Square (□) - Shoot / Aim Weapon
-        if (Math.hypot(x - sqX, y - sqY) <= hitThreshold) {
-            pointerButtons.put(pointerId, BTN_MASK_SQUARE);
-            rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_CLICK);
-            return;
-        }
-
-        // 5. Action: Circle (○) - Punch / Choke / Confirm
-        if (Math.hypot(x - cirX, y - cirY) <= hitThreshold) {
-            pointerButtons.put(pointerId, BTN_MASK_CIRCLE);
-            rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_CLICK);
-            return;
-        }
-
-        // 6. Action: Cross (✕) - Crouch / Crawl / Cancel
-        if (Math.hypot(x - crossX, y - crossY) <= hitThreshold) {
-            pointerButtons.put(pointerId, BTN_MASK_CROSS);
-            rebuildTouchButtons();
-            performHaptic(VibrationEffect.EFFECT_CLICK);
-            return;
-        }
-
-        // 7. Bottom: Triangle (△) - Toggle First-Person Mode
-        if (Math.hypot(x - triX, y - triY) <= hitThreshold || (y > cy + r * 0.65f && Math.abs(x - cx) < r * 0.42f)) {
-            fpsModeToggled = !fpsModeToggled;
-            if (!fpsModeToggled) {
-                gyroAimActive = false;
-                gyroAimLX = 0;
-                gyroAimLY = 0;
-                if (!analogActive) {
-                    updateAnalogOutput(false, 0, 0);
-                }
-            }
-            if (getContext() instanceof WearMGSActivity) {
-                ((WearMGSActivity) getContext()).notifyFpsModeToggled(fpsModeToggled);
-            }
-            syncNativeButtons();
-            performHaptic(VibrationEffect.EFFECT_HEAVY_CLICK);
-            return;
-        }
-
-        // 8. Anywhere else on the left side: Dynamic Floating Virtual Joystick
-        if (x < cx + r * 0.05f && !analogActive) {
+        if (x < stickSplit && !analogActive) {
             analogActive = true;
             analogPointerId = pointerId;
-            analogOriginX = x;
-            analogOriginY = y;
-            analogCurrentX = x;
-            analogCurrentY = y;
+            analogOriginX = analogCurrentX = x;
+            analogOriginY = analogCurrentY = y;
+            analogAmount = 0f;
             updateAnalogOutput(true, 0, 0);
         }
     }
 
-    private void handleTouchMove(int pointerId, float x, float y, float cx, float cy, float r) {
-        if (pointerId == analogPointerId && analogActive) {
-            analogCurrentX = x;
-            analogCurrentY = y;
-            float adx = analogCurrentX - analogOriginX;
-            float ady = analogCurrentY - analogOriginY;
-            float dist = (float) Math.hypot(adx, ady);
-            float maxRadius = 0.35f * r;
-
-            if (dist > maxRadius) {
-                adx = (adx / dist) * maxRadius;
-                ady = (ady / dist) * maxRadius;
-                analogCurrentX = analogOriginX + adx;
-                analogCurrentY = analogOriginY + ady;
+    /** True when the move opened the menu (the event is consumed). */
+    private boolean handleTouchMove(int pointerId, float x, float y) {
+        float[] start = swipes.get(pointerId);
+        if (start != null) {
+            float up = start[1] - y;
+            if (up >= swipePull && Math.abs(x - start[0]) < up) {
+                swipes.remove(pointerId);
+                openMenu();
+                return true;
             }
-
-            int lx = Math.round((adx / maxRadius) * 127f);
-            int ly = Math.round((ady / maxRadius) * 127f);
-            updateAnalogOutput(true, lx, ly);
+            return false;
         }
+        if (pointerId == analogPointerId && analogActive) {
+            // The stick stays where the thumb landed; past its reach it reads fully pushed.
+            float adx = x - analogOriginX, ady = y - analogOriginY;
+            float dist = (float) Math.hypot(adx, ady);
+            if (dist > stickReach) {
+                adx = adx / dist * stickReach;
+                ady = ady / dist * stickReach;
+            }
+            analogCurrentX = analogOriginX + adx;
+            analogCurrentY = analogOriginY + ady;
+            float amount = Math.min(dist / stickReach, 1f);
+            if (amount >= 0.6f != analogAmount >= 0.6f) invalidate();  // Cross: crouch <-> dive
+            analogAmount = amount;
+            int lx = Math.round((adx / stickReach) * 127f);
+            int ly = Math.round((ady / stickReach) * 127f);
+            updateAnalogOutput(true, lx, ly);
+            return false;
+        }
+        Integer mask = pointerButtons.get(pointerId);
+        if (mask != null && (mask & (BTN_MASK_CIRCLE | BTN_MASK_CROSS | BTN_MASK_SQUARE)) != 0) {
+            // A thumb may slide from one face button to the next.
+            int c = controlAt(x, y, true);
+            if (c >= 0 && c != C_TRIANGLE && MASKS[c] != mask) {
+                pointerButtons.put(pointerId, MASKS[c]);
+                rebuildTouchButtons();
+                performHaptic(VibrationEffect.EFFECT_TICK);
+            }
+        }
+        return false;
     }
 
     private void handleTouchUp(int pointerId) {
+        swipes.remove(pointerId);
         if (pointerId == analogPointerId) {
             analogActive = false;
             analogPointerId = -1;
-            if (fpsModeToggled && gyroAimActive) {
-                updateAnalogOutput(true, gyroAimLX, gyroAimLY);
-            } else {
-                updateAnalogOutput(false, 0, 0);
-            }
+            analogAmount = 0f;
+            if (fpsModeToggled && gyroAimActive) updateAnalogOutput(true, gyroAimLX, gyroAimLY);
+            else updateAnalogOutput(false, 0, 0);
         }
+        if (pointerButtons.remove(pointerId) != null) rebuildTouchButtons();
+    }
 
-        if (pointerButtons.remove(pointerId) != null) {
-            rebuildTouchButtons();
+    private void toggleFirstPerson() {
+        fpsModeToggled = !fpsModeToggled;
+        if (!fpsModeToggled) {
+            gyroAimActive = false;
+            gyroAimLX = 0;
+            gyroAimLY = 0;
+            if (!analogActive) updateAnalogOutput(false, 0, 0);
         }
+        if (host != null) host.onFpsModeToggled(fpsModeToggled);
+        syncNativeButtons();
+        performHaptic(VibrationEffect.EFFECT_HEAVY_CLICK);
+    }
+
+    private void releaseAll() {
+        pointerButtons.clear();
+        swipes.clear();
+        analogActive = false;
+        analogPointerId = -1;
+        analogAmount = 0f;
+        updateAnalogOutput(false, 0, 0);
+        rebuildTouchButtons();
     }
 
     private void rebuildTouchButtons() {
         int m = 0;
-        for (int b : pointerButtons.values()) {
-            m |= b;
-        }
+        for (int b : pointerButtons.values()) m |= b;
         touchButtons = m;
         syncNativeButtons();
     }
@@ -434,11 +472,9 @@ public class WearMGSTouchOverlay extends View {
     private void syncNativeButtons() {
         int combined = touchButtons | pulseButtons;
         if (fpsModeToggled) {
-            // When in FPS Mode: keep Triangle held for 1st-person camera,
-            // but if Square (Shoot) is pressed, temporarily drop Triangle so weapon fires forward!
-            if ((combined & BTN_MASK_SQUARE) == 0) {
-                combined |= BTN_MASK_TRIANGLE;
-            }
+            // In first person Triangle stays held; Square drops it for the shot, so the weapon
+            // fires where the view looks.
+            if ((combined & BTN_MASK_SQUARE) == 0) combined |= BTN_MASK_TRIANGLE;
         }
         try {
             nativeSetTouchButtons(combined);
@@ -451,123 +487,226 @@ public class WearMGSTouchOverlay extends View {
         } catch (UnsatisfiedLinkError ignored) {}
     }
 
+    // ------------------------------------------------------------------ menu
+
+    private static boolean pt() {
+        return "pt".equals(Locale.getDefault().getLanguage());
+    }
+
+    private void openMenu() {
+        releaseAll();
+        menuOpen = true;
+        menuDownSeen = false;
+        performHaptic(VibrationEffect.EFFECT_HEAVY_CLICK);
+        invalidate();
+    }
+
+    private void closeMenu() {
+        menuOpen = false;
+        invalidate();
+    }
+
+    private String[] menuRows() {
+        boolean pt = pt();
+        int mode = 0;
+        try { mode = nativeGetScreenMode(); } catch (Throwable ignored) {}
+        String[] modes = pt ? new String[]{"Auto", "Inteira 4:3", "Cheia"} : new String[]{"Auto", "Full 4:3", "Fill"};
+        boolean gyro = host != null && host.gyroEnabled();
+        return new String[]{
+                (pt ? "Imagem: " : "Picture: ") + modes[Math.max(0, Math.min(2, mode))],
+                (pt ? "Mira por giro: " : "Gyro aim: ") + (gyro ? (pt ? "ligada" : "on") : (pt ? "desligada" : "off")),
+                "START",
+                pt ? "Voltar ao jogo" : "Back to game"};
+    }
+
+    private float rowTop(int i, int rows, float my, float r) {
+        float rowH = 0.24f * r, gap = 0.05f * r;
+        return my - (rows * rowH + (rows - 1) * gap) / 2f + i * (rowH + gap);
+    }
+
+    private void menuTap(float x, float y) {
+        String[] rows = menuRows();
+        float my = getHeight() / 2f, r = Math.min(getWidth(), getHeight()) / 2f;
+        for (int i = 0; i < rows.length; i++) {
+            float top = rowTop(i, rows.length, my, r);
+            if (y < top || y > top + 0.24f * r) continue;
+            performHaptic(VibrationEffect.EFFECT_CLICK);
+            switch (i) {
+                case 0:
+                    try {
+                        int mode = nativeCycleScreenMode();
+                        prefs.edit().putInt("screen_mode", mode).apply();
+                    } catch (Throwable ignored) {}
+                    break;
+                case 1:
+                    if (host != null) host.setGyroEnabled(!host.gyroEnabled());
+                    break;
+                case 2:
+                    closeMenu();
+                    handler.postDelayed(() -> pulseButton(BTN_MASK_START, 200), 120);
+                    return;
+                default:
+                    closeMenu();
+                    return;
+            }
+            invalidate();
+            return;
+        }
+    }
+
+    // ------------------------------------------------------------------ drawing
+
+    private int iconFor(int c) {
+        switch (c) {
+            case C_TRIANGLE: return TouchIcons.LOOK;
+            case C_CIRCLE: return TouchIcons.GRAB;
+            case C_CROSS: return analogActive && analogAmount >= 0.6f ? TouchIcons.DIVE : TouchIcons.CROUCH;
+            case C_SQUARE: return (gameState & STATE_ARMED) != 0 ? TouchIcons.SHOOT : TouchIcons.PUNCH;
+            case C_L: return TouchIcons.ITEMS;
+            case C_R: return TouchIcons.WEAPONS;
+            case C_START: return TouchIcons.PAUSE;
+            case C_SELECT: return TouchIcons.CODEC;
+            default: return TouchIcons.MENU;
+        }
+    }
+
+    private static int alpha(int colour, float a) {
+        return Color.argb(Math.round(Math.max(0f, Math.min(1f, a)) * 255f),
+                Color.red(colour), Color.green(colour), Color.blue(colour));
+    }
+
+    private void drawIcon(Canvas canvas, int which, float x, float y, float size, int colour) {
+        float scale = size / 24f;
+        icon.setStrokeWidth(Math.max(1.2f, 2f * scale));
+        icon.setColor(colour);
+        for (float[] line : TouchIcons.LINES[which]) {
+            path.reset();
+            path.moveTo(x + (line[0] - 12f) * scale, y + (line[1] - 12f) * scale);
+            for (int k = 2; k + 1 < line.length; k += 2)
+                path.lineTo(x + (line[k] - 12f) * scale, y + (line[k + 1] - 12f) * scale);
+            canvas.drawPath(path, icon);
+        }
+    }
+
+    private void drawSymbol(Canvas canvas, int c, float x, float y, float r, int colour, float stroke) {
+        float s = r * 0.5f;
+        icon.setStrokeWidth(stroke);
+        icon.setColor(colour);
+        switch (c) {
+            case C_TRIANGLE:
+                path.reset();
+                path.moveTo(x, y - s);
+                path.lineTo(x + s * 0.95f, y + s * 0.65f);
+                path.lineTo(x - s * 0.95f, y + s * 0.65f);
+                path.close();
+                canvas.drawPath(path, icon);
+                break;
+            case C_CIRCLE: canvas.drawCircle(x, y, s * 0.9f, icon); break;
+            case C_CROSS:
+                canvas.drawLine(x - s * 0.8f, y - s * 0.8f, x + s * 0.8f, y + s * 0.8f, icon);
+                canvas.drawLine(x + s * 0.8f, y - s * 0.8f, x - s * 0.8f, y + s * 0.8f, icon);
+                break;
+            case C_SQUARE: canvas.drawRect(x - s * 0.75f, y - s * 0.75f, x + s * 0.75f, y + s * 0.75f, icon); break;
+            default: break;
+        }
+    }
+
+    private static String label(int c) {
+        switch (c) {
+            case C_L: return "L";
+            case C_R: return "R";
+            case C_START: return "START";
+            case C_SELECT: return "SELECT";
+            default: return null;
+        }
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float w = getWidth();
-        float h = getHeight();
-        float cx = w / 2f;
-        float cy = h / 2f;
-        float r = Math.min(cx, cy);
-
-        if (SHOW_CONTROLS_FOR_PRINT) {
-            canvas.drawRect(0, 0, w, h, paintPrintVignette);
+        float w = getWidth(), h = getHeight();
+        if (w <= 0 || h <= 0) return;
+        if (cr[C_SQUARE] == 0f) layoutControls(w, h);
+        float mx = w / 2f, my = h / 2f, r = Math.min(mx, my);
+        if (menuOpen) {
+            drawMenu(canvas, mx, my, r);
+            return;
         }
-
+        final float base = 0.85f;
+        int shadow = Color.argb(140, 0, 0, 0);
         int active = touchButtons | pulseButtons;
-
-        // 1. Top: ONLY "CODEC"
-        boolean codecPressed = (active & BTN_MASK_SELECT) != 0;
-        drawTopCodecHUD(canvas, cx, cy, r, codecPressed);
-
-        // 2. Upper-Left: ONLY "L" (Item menu) & Upper-Right: ONLY "R" (Weapon menu)
-        drawInventoryBadges(canvas, cx, cy, r, active);
-
-        // 3. Right Action Buttons: Square (□), Circle (○), Cross (✕)
-        drawActionButtons(canvas, cx, cy, r, active);
-
-        // 4. Bottom: Triangle (△) (Toggleable FPS mode)
-        drawFirstPersonHUD(canvas, cx, cy, r, fpsModeToggled);
-
-        // 5. Floating Analog Stick (left side)
+        for (int c = 0; c < C_COUNT; c++) {
+            if (cr[c] <= 0f) continue;
+            float x = cx[c], y = cy[c], rad = cr[c];
+            boolean held = c == C_TRIANGLE ? fpsModeToggled : (MASKS[c] != 0 && (active & MASKS[c]) != 0);
+            float ringW = Math.max(1f, rad * 0.045f);
+            ring.setStrokeWidth(held ? ringW * 1.8f : ringW);
+            ring.setColor(Color.argb(Math.round(255 * base * (held ? 0.75f : 0.3f)), 255, 255, 255));
+            canvas.drawCircle(x, y, rad, ring);
+            int which = iconFor(c);
+            float size = rad * (c <= C_SQUARE ? 1.05f : 1.0f);
+            drawIcon(canvas, which, x + 1f, y + 1f, size, shadow);
+            drawIcon(canvas, which, x, y, size, Color.argb(held ? 255 : Math.round(255 * base * 0.95f), 255, 255, 255));
+            float kx = x + rad * 0.72f, ky = y + rad * 0.72f;
+            if (c <= C_SQUARE) {
+                float sym = rad * 0.5f, stroke = Math.max(1.2f, sym * 0.14f);
+                drawSymbol(canvas, c, kx + 0.8f, ky + 0.8f, sym, shadow, stroke * 1.5f);
+                drawSymbol(canvas, c, kx, ky, sym, alpha(SYMBOL_COLOURS[c], held ? 1f : base), stroke);
+            } else {
+                String l = label(c);
+                if (l != null) {
+                    boolean letter = l.length() == 1;
+                    text.setTextSize(rad * (letter ? 0.5f : 0.36f));
+                    float tx = letter ? kx : x, ty = letter ? ky : y + rad * 1.32f;
+                    Paint.FontMetrics fm = text.getFontMetrics();
+                    float baseline = ty - (fm.ascent + fm.descent) / 2f;
+                    text.setColor(shadow);
+                    canvas.drawText(l, tx + 1f, baseline + 1f, text);
+                    text.setColor(Color.argb(Math.round(255 * base * 0.85f), 255, 255, 255));
+                    canvas.drawText(l, tx, baseline, text);
+                }
+            }
+        }
+        // The menu handle on a watch's bottom rim.
+        if (round) {
+            ring.setStrokeWidth(Math.max(2f, r * 0.022f));
+            ring.setStrokeCap(Paint.Cap.ROUND);
+            ring.setColor(Color.argb(Math.round(255 * base * 0.45f), 255, 255, 255));
+            canvas.drawLine(mx - r * 0.08f, my + r * 0.93f, mx + r * 0.08f, my + r * 0.93f, ring);
+            ring.setStrokeCap(Paint.Cap.BUTT);
+        }
+        // The floating stick while the thumb is down: a ring where it landed and the knob.
         if (analogActive || SHOW_CONTROLS_FOR_PRINT) {
-            drawAnalogHUD(canvas, cx, cy, r);
+            float ox = analogActive ? analogOriginX : mx - r * 0.45f;
+            float oy = analogActive ? analogOriginY : my + r * 0.15f;
+            float kx = analogActive ? analogCurrentX : ox, ky = analogActive ? analogCurrentY : oy;
+            float ringW = Math.max(1f, stickReach * 0.03f);
+            ring.setStrokeWidth(ringW);
+            ring.setColor(Color.argb(Math.round(255 * base * 0.35f), 255, 255, 255));
+            canvas.drawCircle(ox, oy, stickReach, ring);
+            ring.setStrokeWidth(ringW * 1.6f);
+            ring.setColor(Color.argb(Math.round(255 * base * 0.8f), 255, 255, 255));
+            canvas.drawCircle(kx, ky, stickReach * 0.42f, ring);
         }
     }
 
-    private void drawTopCodecHUD(Canvas canvas, float cx, float cy, float r, boolean pressed) {
-        paintText.setColor(pressed ? Color.WHITE : COLOR_CODEC_AMBER);
-        paintText.setTextSize(r * 0.105f);
-        canvas.drawText("CODEC", cx, cy - r * 0.81f, paintText);
-    }
-
-    private void drawInventoryBadges(Canvas canvas, float cx, float cy, float r, int active) {
-        boolean lPressed = (active & BTN_MASK_L2) != 0;
-        boolean rPressed = (active & BTN_MASK_R2) != 0;
-
-        // L (Item Menu) - Upper-Left: Pure transparent, just the colored letter L
-        float lX = cx - r * 0.62f;
-        float lY = cy - r * 0.58f;
-        paintText.setColor(lPressed ? Color.WHITE : COLOR_ITEM_BLUE);
-        paintText.setTextSize(r * 0.120f);
-        Paint.FontMetrics fm = paintText.getFontMetrics();
-        canvas.drawText("L", lX, lY - (fm.ascent + fm.descent) * 0.5f, paintText);
-
-        // R (Weapon Menu) - Upper-Right: Pure transparent, just the colored letter R (spaced away from Square)
-        float rX = cx + r * 0.62f;
-        float rY = cy - r * 0.58f;
-        paintText.setColor(rPressed ? Color.WHITE : COLOR_WEAPON_RED);
-        canvas.drawText("R", rX, rY - (fm.ascent + fm.descent) * 0.5f, paintText);
-    }
-
-    private void drawActionButtons(Canvas canvas, float cx, float cy, float r, int active) {
-        boolean sqPressed = (active & BTN_MASK_SQUARE) != 0;
-        boolean cirPressed = (active & BTN_MASK_CIRCLE) != 0;
-        boolean crPressed = (active & BTN_MASK_CROSS) != 0;
-        float symSize = r * 0.054f;
-
-        // 1. Square (□) - Shoot / Weapon Aim: Pure transparent, colored square
-        float sqX = cx + r * 0.78f;
-        float sqY = cy - r * 0.20f;
-        paintSymbol.setColor(sqPressed ? Color.WHITE : COLOR_SQUARE);
-        paintSymbol.setStrokeWidth(sqPressed ? 6.5f : 4.5f);
-        canvas.drawRect(sqX - symSize, sqY - symSize, sqX + symSize, sqY + symSize, paintSymbol);
-
-        // 2. Circle (○) - Punch / Kick / Choke / Confirm: Pure transparent, colored circle
-        float cirX = cx + r * 0.80f;
-        float cirY = cy + r * 0.18f;
-        paintSymbol.setColor(cirPressed ? Color.WHITE : COLOR_CIRCLE);
-        paintSymbol.setStrokeWidth(cirPressed ? 6.5f : 4.5f);
-        canvas.drawCircle(cirX, cirY, symSize * 1.15f, paintSymbol);
-
-        // 3. Cross (✕) - Crouch / Crawl / Cancel: Pure transparent, colored cross
-        float crX = cx + r * 0.58f;
-        float crY = cy + r * 0.58f;
-        paintSymbol.setColor(crPressed ? Color.WHITE : COLOR_CROSS);
-        paintSymbol.setStrokeWidth(crPressed ? 6.5f : 4.5f);
-        canvas.drawLine(crX - symSize, crY - symSize, crX + symSize, crY + symSize, paintSymbol);
-        canvas.drawLine(crX + symSize, crY - symSize, crX - symSize, crY + symSize, paintSymbol);
-    }
-
-    private void drawFirstPersonHUD(Canvas canvas, float cx, float cy, float r, boolean toggledOn) {
-        float triX = cx;
-        float triY = cy + r * 0.80f;
-        float symSize = r * 0.058f;
-
-        paintSymbol.setColor(toggledOn ? Color.WHITE : COLOR_TRIANGLE);
-        paintSymbol.setStrokeWidth(toggledOn ? 6.5f : 4.5f);
-        trianglePath.reset();
-        trianglePath.moveTo(triX, triY - symSize * 1.1f);
-        trianglePath.lineTo(triX + symSize, triY + symSize * 0.85f);
-        trianglePath.lineTo(triX - symSize, triY + symSize * 0.85f);
-        trianglePath.close();
-        canvas.drawPath(trianglePath, paintSymbol);
-    }
-
-    private void drawAnalogHUD(Canvas canvas, float cx, float cy, float r) {
-        float ox = analogActive ? analogOriginX : (cx - r * 0.45f);
-        float oy = analogActive ? analogOriginY : (cy + r * 0.15f);
-        float curX = analogActive ? analogCurrentX : ox;
-        float curY = analogActive ? analogCurrentY : oy;
-
-        paintAnalog.setColor(Color.argb(35, 72, 219, 137));
-        canvas.drawCircle(ox, oy, r * 0.32f, paintAnalog);
-
-        paintArc.setColor(Color.argb(70, 72, 219, 137));
-        paintArc.setStrokeWidth(2f);
-        canvas.drawCircle(ox, oy, r * 0.18f, paintArc);
-
-        paintAnalog.setColor(Color.argb(analogActive ? 220 : 120, 72, 219, 137));
-        canvas.drawCircle(curX, curY, r * 0.11f, paintAnalog);
+    private void drawMenu(Canvas canvas, float mx, float my, float r) {
+        canvas.drawColor(Color.argb(215, 0, 0, 0));
+        String[] rows = menuRows();
+        text.setTextSize(r * 0.095f);
+        for (int i = 0; i < rows.length; i++) {
+            float top = rowTop(i, rows.length, my, r), bottom = top + 0.24f * r;
+            float dy = Math.max(Math.abs(top - my), Math.abs(bottom - my));
+            float half = (float) Math.sqrt(Math.max(0f, r * r - dy * dy)) * 0.88f;
+            if (!round) half = Math.min(half, r * 0.9f);
+            rowRect.set(mx - half, top, mx + half, bottom);
+            boolean last = i == rows.length - 1;
+            ring.setStrokeWidth(Math.max(1f, r * 0.012f));
+            ring.setColor(last ? Color.argb(200, 150, 196, 120) : Color.argb(70, 255, 255, 255));
+            canvas.drawRoundRect(rowRect, 0.12f * r, 0.12f * r, ring);
+            text.setColor(last ? Color.rgb(190, 230, 160) : Color.argb(235, 255, 255, 255));
+            Paint.FontMetrics fm = text.getFontMetrics();
+            canvas.drawText(rows[i], mx, (top + bottom) / 2f - (fm.ascent + fm.descent) / 2f, text);
+        }
     }
 }

@@ -23,20 +23,26 @@ import org.libsdl.app.SDLActivity;
  * 3. Wrist Gyroscope + Arm Tilt Aiming in Toggleable First-Person Mode (Triangle).
  * 4. Minimalist Icon-Only HUD Overlay (CODEC, □, R2, ✕, △, L2) + 3-tap 2-finger START.
  */
-public class WearMGSActivity extends SDLActivity implements SensorEventListener {
+public class WearMGSActivity extends SDLActivity
+        implements SensorEventListener, WearMGSTouchOverlay.Host {
 
-    // Watch: the screen never rotates. SDL asks for a sensor-driven orientation that follows
-    // the game's window shape; ignore it and pin portrait (rotation 0 on a round/square watch;
-    // "nosensor" would keep whatever rotation the lock screen left behind).
+    // The screen's orientation is the app's, not SDL's: SDL asks for one that follows the game's
+    // window shape (portrait for the square window it opens). A watch never rotates: portrait is
+    // rotation 0 on a round or square face ("nosensor" would keep whatever rotation the lock
+    // screen left). A phone plays sideways, either way up.
     @Override
     public void setOrientationBis(int w, int h, boolean resizable, String hint) {
-        if (!isWatchDevice()) super.setOrientationBis(w, h, resizable, hint);
+        setRequestedOrientation(fixedOrientation());
     }
 
     @Override
     public void setRequestedOrientation(int requestedOrientation) {
-        super.setRequestedOrientation(isWatchDevice()
-                ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT : requestedOrientation);
+        super.setRequestedOrientation(fixedOrientation());
+    }
+
+    private int fixedOrientation() {
+        return isWatchDevice() ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
     }
 
     private boolean isWatchDevice() {
@@ -54,12 +60,10 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
     private float rotaryAccum = 0f;
     private static final float ROTARY_STEP = 1.0f;
 
-    // Gyroscope & Accelerometer tracking for First-Person Aim
-    private float lastGyroX = 0f, lastGyroY = 0f, lastGyroZ = 0f;
-    private float gravX = 0f, gravY = 3.5f, gravZ = 8.8f;
-    private boolean gravInit = false;
-    private float baseGx = 0f, baseGy = 3.5f, baseGz = 8.8f;
-    private float smoothAimX = 0f, smoothAimY = 0f;
+    // Gyro aim in first person: the wrist's turn rates, filtered (GyroAim).
+    private final GyroAim gyroAim = new GyroAim();
+    private float[] gravity = {0f, 0f, 9.8f};
+    private boolean gyroEnabled = true;
     private volatile boolean mLibsLoaded = false;
     private android.os.PowerManager.WakeLock wakeLock;
 
@@ -73,8 +77,8 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
-        // Never rotate: portrait is rotation 0 on a round/square watch, auto-rotate ignored
-        setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+        // A watch never rotates; a phone plays sideways (fixedOrientation).
+        setRequestedOrientation(fixedOrientation());
         super.onCreate(savedInstanceState);
         mLibsLoaded = true;
 
@@ -89,7 +93,7 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
 
         // Extra: pin display rotation via WindowManager so the compositor never rotates us
         android.view.WindowManager.LayoutParams lp = getWindow().getAttributes();
-        lp.screenOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
+        lp.screenOrientation = fixedOrientation();
         getWindow().setAttributes(lp);
 
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -103,6 +107,7 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
             setTurnScreenOn(true);
         }
 
+        gyroEnabled = getSharedPreferences("mgs_controls", MODE_PRIVATE).getBoolean("gyro", true);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
         if (sensorManager != null) {
             gyroscope = sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
@@ -152,23 +157,27 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
         addContentView(touchOverlay, params);
     }
 
-    /**
-     * Called when the user toggles First-Person Mode (Triangle) ON or OFF.
-     * Calibrates current arm/wrist posture as the center aiming point.
-     */
-    public void notifyFpsModeToggled(boolean enabled) {
-        if (enabled && gravInit) {
-            baseGx = gravX;
-            baseGy = gravY;
-            baseGz = gravZ;
-            smoothAimX = 0f;
-            smoothAimY = 0f;
-        } else if (!enabled) {
-            smoothAimX = 0f;
-            smoothAimY = 0f;
-            if (touchOverlay != null) {
-                touchOverlay.setGyroAim(false, 0, 0);
-            }
+    // ---- WearMGSTouchOverlay.Host
+
+    @Override
+    public boolean gyroEnabled() {
+        return gyroEnabled;
+    }
+
+    @Override
+    public void setGyroEnabled(boolean on) {
+        gyroEnabled = on;
+        getSharedPreferences("mgs_controls", MODE_PRIVATE).edit().putBoolean("gyro", on).apply();
+        gyroAim.reset();
+        if (!on && touchOverlay != null) touchOverlay.setGyroAim(false, 0, 0);
+    }
+
+    /** First person (Triangle) toggled: the aim starts from rest wherever the wrist is. */
+    @Override
+    public void onFpsModeToggled(boolean enabled) {
+        gyroAim.reset();
+        if (!enabled) {
+            if (touchOverlay != null) touchOverlay.setGyroAim(false, 0, 0);
             try {
                 WearMGSTouchOverlay.nativeSetFirstPersonLook(0f, 0f);
             } catch (Throwable ignored) {}
@@ -231,59 +240,20 @@ public class WearMGSActivity extends SDLActivity implements SensorEventListener 
     @Override
     public void onSensorChanged(SensorEvent event) {
         if (!mLibsLoaded || touchOverlay == null) return;
-
-        // If NOT in FPS mode, sensors must NEVER touch character movement!
-        if (!touchOverlay.isFpsModeToggled()) {
-            smoothAimX = 0f;
-            smoothAimY = 0f;
+        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+            // Gravity, slowly: the accelerometer also reads every shake.
+            for (int i = 0; i < 3; i++) gravity[i] += (event.values[i] - gravity[i]) * 0.1f;
             return;
         }
-
-        if (event.sensor.getType() == Sensor.TYPE_GYROSCOPE) {
-            lastGyroX = event.values[0];
-            lastGyroY = event.values[1];
-            lastGyroZ = event.values[2];
-
-            try {
-                // Invert horizontal yaw aiming per user request so wrist up turning body turns view correctly
-                WearMGSTouchOverlay.nativeSetFirstPersonLook(-lastGyroX * 0.06f, -lastGyroZ * 0.06f);
-            } catch (Throwable ignored) {}
-        } else if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            float ax = event.values[0];
-            float ay = event.values[1];
-            float az = event.values[2];
-
-            if (!gravInit) {
-                gravX = ax;
-                gravY = ay;
-                gravZ = az;
-                baseGx = ax;
-                baseGy = ay;
-                baseGz = az;
-                gravInit = true;
-            } else {
-                final float alpha = 0.75f;
-                gravX = alpha * gravX + (1f - alpha) * ax;
-                gravY = alpha * gravY + (1f - alpha) * ay;
-                gravZ = alpha * gravZ + (1f - alpha) * az;
-            }
-
-            // Arm/wrist tilt and rotation aiming (horizontal inverted per user feedback)
-            float relX = ((gravX - baseGx) * 0.35f - lastGyroZ * 0.45f);
-            float relY = -((gravY - baseGy) * 0.35f + lastGyroX * 0.45f);
-
-            smoothAimX = 0.65f * smoothAimX + 0.35f * relX;
-            smoothAimY = 0.65f * smoothAimY + 0.35f * relY;
-
-            int lx = Math.max(-127, Math.min(127, Math.round(smoothAimX * 127f)));
-            int ly = Math.max(-127, Math.min(127, Math.round(smoothAimY * 127f)));
-
-            // Deadzone so holding arm steady doesn't drift
-            if (Math.abs(lx) < 18) lx = 0;
-            if (Math.abs(ly) < 18) ly = 0;
-
-            touchOverlay.setGyroAim(lx != 0 || ly != 0, lx, ly);
+        if (event.sensor.getType() != Sensor.TYPE_GYROSCOPE) return;
+        // Only first person aims, and only with gyro aim on: the gyroscope never moves Snake.
+        if (!gyroEnabled || !touchOverlay.isFpsModeToggled()) {
+            gyroAim.reset();
+            return;
         }
+        int[] stick = gyroAim.update(event.values, gravity, event.timestamp);
+        if (stick == null) return;
+        touchOverlay.setGyroAim(stick[0] != 0 || stick[1] != 0, stick[0], stick[1]);
     }
 
     @Override

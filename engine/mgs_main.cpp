@@ -77,7 +77,11 @@ static bool isFileReadable(const std::string &path) {
 }
 
 static bool findDiscImage(std::string &disc1Path, std::string &disc2Path) {
-    const std::vector<std::string> searchPaths = {
+    std::vector<std::string> searchPaths;
+    // The app's own folders first, whatever its package (the watch app, the phone app).
+    if (const char *internal = SDL_GetAndroidInternalStoragePath()) searchPaths.push_back(internal);
+    if (const char *external = SDL_GetAndroidExternalStoragePath()) searchPaths.push_back(std::string(external) + "/discs");
+    for (const char *dir : {
         "/data/user/0/com.mgsnative.wear/files",
         "/data/data/com.mgsnative.wear/files",
         "/storage/emulated/0/Android/data/com.mgsnative.wear/files/discs",
@@ -85,8 +89,9 @@ static bool findDiscImage(std::string &disc1Path, std::string &disc2Path) {
         "/sdcard/mgs",
         "/storage/emulated/0/mgs",
         "/sdcard/Download",
-        "/storage/emulated/0/Download"
-    };
+        "/storage/emulated/0/Download"}) {
+        searchPaths.push_back(dir);
+    }
 
     const std::vector<std::string> d1Names = {
         "mgs1.bin",
@@ -408,6 +413,7 @@ int SDL_main(int argc, char* argv[]) {
 
     // Core PS1 Hardware Subsystems allocated on HEAP to avoid Android thread stack overflow
     auto memory = std::make_unique<ps1::Memory>();
+    MGSWear_SetRam(memory->ramPtr());
     auto gpu = std::make_unique<ps1::gpu::GPU>();
     gpu->setEnhancedRaster(false);
     gpu->setTrueDepth(false);
@@ -781,7 +787,9 @@ int SDL_main(int argc, char* argv[]) {
                     frameTex = SDL_CreateTexture(
                         sdlRenderer, SDL_PIXELFORMAT_XRGB8888,
                         SDL_TEXTUREACCESS_STREAMING, texW, texH);
-                    if (frameTex) SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_LINEAR);
+                    // Nearest: the PS1's own 240 lines, scaled up with no smoothing (no
+                    // filtering pass and the sharp look of the original on a small panel).
+                    if (frameTex) SDL_SetTextureScaleMode(frameTex, SDL_SCALEMODE_NEAREST);
                 }
 
                 if (frameTex) {

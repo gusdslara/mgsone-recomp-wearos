@@ -28,6 +28,13 @@ void MGSWear_CycleScreenMode(void);
 // Round watches crop the panel corners, so the presenter pulls the PS1 HUD inward.
 bool MGSWear_IsScreenRound(void);
 
+// The guest's 2 MB of main RAM, so the overlay can show what the buttons do
+// now (a punch becomes a shot once a gun is equipped). Read only.
+void MGSWear_SetRam(const uint8_t *ram);
+
+// Game state bits for the overlay's icons (nativeGetGameState).
+enum { MGSWEAR_STATE_ARMED = 1 };
+
 // Screen modes:
 //   0 = Auto (default). Round: "HUD lens" - centre ~1:1, the four HUD corners (life bar,
 //       radar, item, weapon) are pulled inside the visible circle. Square: whole 4:3 frame.
