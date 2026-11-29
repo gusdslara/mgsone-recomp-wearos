@@ -14,9 +14,6 @@
 #include <cmath>
 #include <cstdint>
 
-#ifdef __ANDROID__
-#include <android/log.h>
-#endif
 
 namespace {
 constexpr uint32_t kPlayerControl = 0x800AE16Cu; // GM_PlayerControl
@@ -50,37 +47,19 @@ void mgsBeforeActControl(recomp_context *ctx) {
   const uint32_t control = memory.read32(kPlayerControl);
   if (!control || ctx->r4 != control || !inRam(control))
     return;
-  const uint32_t status = memory.read32(kPlayerStatus);
-#ifdef __ANDROID__
-  // Calibration log: the status word and the game's own step.
-  static uint32_t lastStatus = ~0u;
-  static unsigned frame = 0;
-  const int16_t sx = static_cast<int16_t>(memory.read16(control + kStepX));
-  const int16_t sz = static_cast<int16_t>(memory.read16(control + kStepZ));
-  if (status != lastStatus || ((sx || sz) && (++frame % 15) == 0)) {
-    lastStatus = status;
-    __android_log_print(ANDROID_LOG_INFO, "MGSWalk", "status=%08x yaw=%d step=%d,%d walk=%.2f,%.2f", status,
-                        memory.read16(control + kRotYaw) & 4095, sx, sz, walkX.load(), walkY.load());
-  }
-#endif
   const float x = walkX.load(std::memory_order_relaxed);
   const float y = walkY.load(std::memory_order_relaxed);
   if (x == 0.f && y == 0.f)
     return;
-  if (!(status & kFirstPerson))
+  if (!(memory.read32(kPlayerStatus) & kFirstPerson))
     return;
   const float yaw = static_cast<float>(memory.read16(control + kRotYaw) & 4095) * (6.2831853f / 4096.f);
   const float s = std::sin(yaw), c = std::cos(yaw);
-  // Heading 0 steps toward -z and 1024 toward +x (the game's own steps), and
-  // a left turn raises it; right is the heading a quarter turn lower.
+  // Heading 0 steps toward -z and 1024 toward +x (the game's own steps); the
+  // view's right is the heading a quarter turn higher (checked in game).
   const float forward = -y * kSpeed, right = x * kSpeed;
-  const float dx = forward * s - right * c;
-  const float dz = -forward * c - right * s;
+  const float dx = forward * s + right * c;
+  const float dz = -forward * c + right * s;
   memory.write16(control + kStepX, static_cast<uint16_t>(static_cast<int16_t>(std::lround(dx))));
   memory.write16(control + kStepZ, static_cast<uint16_t>(static_cast<int16_t>(std::lround(dz))));
-#ifdef __ANDROID__
-  static unsigned walked = 0;
-  if ((++walked % 15) == 0)
-    __android_log_print(ANDROID_LOG_INFO, "MGSWalk", "walk step=%ld,%ld", std::lround(dx), std::lround(dz));
-#endif
 }
