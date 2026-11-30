@@ -614,7 +614,8 @@ public class WearMGSTouchOverlay extends View {
         boolean pt = pt();
         int mode = 0;
         try { mode = nativeGetScreenMode(); } catch (Throwable ignored) {}
-        String[] modes = pt ? new String[]{"Auto", "Inteira 4:3", "Cheia"} : new String[]{"Auto", "Full 4:3", "Fill"};
+        // Two choices: the whole 4:3 frame (0; 1 is read as 0) and Fill (2).
+        String[] modes = pt ? new String[]{"Inteira 4:3", "Inteira 4:3", "Cheia"} : new String[]{"Full 4:3", "Full 4:3", "Fill"};
         boolean gyro = host != null && host.gyroEnabled();
         return new String[]{
                 (pt ? "Imagem: " : "Picture: ") + modes[Math.max(0, Math.min(2, mode))],

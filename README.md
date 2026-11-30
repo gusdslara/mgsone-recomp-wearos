@@ -87,9 +87,9 @@ network by itself; Wear OS may still switch Wi-Fi back on while it is charging o
 - **Bezel controls** — transparent L/R triggers along the upper curve for weapons and items, the
   four face buttons along the right arc, and a dedicated **CODEC** (Select) shortcut at the top.
 - **Gyro aiming** — in first-person view, tilt your wrist to look around and aim.
-- **Round-aware 4:3 presentation, locked 30 fps** — *Auto* (default) uses a smooth lens that keeps
-  the centre large and pulls the HUD corners inside the circle; *Full 4:3* inscribes the frame;
-  *Fill* zooms to the panel height. Double-tap **CODEC** to cycle. The game still ticks at its
+- **Round-aware 4:3 presentation, locked 30 fps** — *Full 4:3* (default) inscribes the whole frame
+  in the circle, undistorted, so the HUD corners stay visible; *Fill* zooms to the panel height.
+  Switch in the swipe menu. The game still ticks at its
   original rate internally.
 - **Disc 1 → Disc 2 change**, memory card saves and `.chd` support on the watch.
 

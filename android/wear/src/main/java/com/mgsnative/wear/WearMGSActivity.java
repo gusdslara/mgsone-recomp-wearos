@@ -117,6 +117,11 @@ public class WearMGSActivity extends SDLActivity
         setupOverlay();
 
         // Lock system gestures (prevent swipe-to-minimize from the edges)
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            // The same for the predictive back gesture (Android 13 and later).
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, () -> { });
+        }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
             getWindow().getDecorView().post(() -> {
                 android.view.View decor = getWindow().getDecorView();
@@ -138,6 +143,13 @@ public class WearMGSActivity extends SDLActivity
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    // Wear OS sends its back gesture here, not as KEYCODE_BACK, and SDL's own
+    // onBackPressed finishes the activity: a thumb dragging the stick or
+    // the aim from the left edge must never close the game.
+    @Override
+    public void onBackPressed() {
     }
 
     @Override

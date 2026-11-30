@@ -36,9 +36,9 @@ void MGSWear_SetRam(const uint8_t *ram);
 enum { MGSWEAR_STATE_ARMED = 1, MGSWEAR_STATE_FIRST_PERSON = 2 };
 
 // Screen modes:
-//   0 = Auto (default). Round: "HUD lens" - centre ~1:1, the four HUD corners (life bar,
-//       radar, item, weapon) are pulled inside the visible circle. Square: whole 4:3 frame.
-//   1 = Full 4:3 frame with nothing cropped (inscribed in the circle on round panels).
+//   0 = Auto (default): the whole 4:3 frame, undistorted (inscribed in the circle on
+//       round panels, so the four HUD corners stay visible).
+//   1 = Full 4:3: the same as Auto now; kept so a saved choice still loads (read as Auto).
 //   2 = Fill/zoom (crops the frame edges; HUD corners are lost on round panels).
 enum { MGSWEAR_SCREEN_AUTO = 0, MGSWEAR_SCREEN_FULL = 1, MGSWEAR_SCREEN_FILL = 2 };
 

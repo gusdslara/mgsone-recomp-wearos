@@ -239,24 +239,17 @@ static void applyWearPadToPs1Input(const MGSWearPadState &wearPad,
 // ---------------------------------------------------------------------------------------------
 // Wear OS presenter
 //
-// The PS1 frame (always shown at 4:3) is drawn as a grid mesh so it can be warped on round
-// panels. MGS1 places its HUD in the four corners of the frame (LIFE bar top-left, Soliton
-// radar top-right, equipped item bottom-left, weapon/ammo bottom-right). A plain 4:3 fill on a
-// round watch cuts those corners off, so in AUTO mode on round panels the corners are pulled
-// toward the centre with a smooth elliptical-grid lens:
-//     u = x * sqrt(1 - a*y^2),  v = y * sqrt(1 - a*x^2)      (x, y in [-1, 1])
-// The centre of the image stays ~1:1, the edges stay straight at the midpoints, and every
-// corner lands inside kSafeRadius of the circle. The mapping is continuous and monotonic, so
-// there are no seams, tears or per-state switches that could glitch during cutscenes/Codec.
+// The PS1 frame (always shown at 4:3) is drawn as a grid mesh. MGS1 places its HUD in the
+// four corners of the frame (LIFE bar top-left, Soliton radar top-right, equipped item
+// bottom-left, weapon/ammo bottom-right), so on a round watch AUTO shows the whole frame
+// inscribed in the circle, undistorted: nothing of the HUD is cut. (An earlier lens that
+// pulled the corners in warped the picture like a fisheye and is gone.)
 // ---------------------------------------------------------------------------------------------
 namespace {
 
 struct WearPresenter {
     static constexpr int kCols = 32;
     static constexpr int kRows = 24;
-    // Fraction of the panel radius that HUD corners must stay inside (bezel/rim margin).
-    static constexpr float kSafeRadius = 0.92f;
-
     std::vector<SDL_Vertex> vertices;
     std::vector<int> indices;
     int cachedW = -1, cachedH = -1, cachedMode = -1;
@@ -277,21 +270,13 @@ struct WearPresenter {
         const float radius = std::min(winW, winH) * 0.5f;
         constexpr float kAspect = 3.0f / 4.0f; // PS1 output is always displayed 4:3
 
-        float halfW = 0.0f, halfH = 0.0f, lens = 0.0f;
+        float halfW = 0.0f, halfH = 0.0f;
         if (mode == MGSWEAR_SCREEN_FILL) {
             // Zoom: fill the panel height, crop the sides (HUD corners lost on round panels).
             halfH = winH * 0.5f;
             halfW = halfH / kAspect;
-        } else if (round && mode == MGSWEAR_SCREEN_AUTO) {
-            // HUD lens: centre shown at 0.90 R half-width (vs 0.78 R when inscribed), corners
-            // pulled inside the safe circle. 0.90 keeps the corner shear gentle (lens ~0.33).
-            halfW = radius * 0.90f;
-            halfH = halfW * kAspect;
-            const float cornerR = std::sqrt(halfW * halfW + halfH * halfH);
-            const float squeeze = (kSafeRadius * radius) / cornerR; // = sqrt(1 - lens)
-            lens = std::clamp(1.0f - squeeze * squeeze, 0.0f, 0.6f);
         } else if (round) {
-            // FULL on round: whole 4:3 frame inscribed in the circle, nothing cut, no warp.
+            // AUTO and FULL on round: the whole 4:3 frame inscribed in the circle, no warp.
             const float halfDiag = radius * 0.97f;
             halfW = halfDiag * 0.8f; // 4:3:5 triangle
             halfH = halfDiag * 0.6f;
@@ -316,10 +301,8 @@ struct WearPresenter {
             for (int i = 0; i <= kCols; ++i) {
                 const float tx = static_cast<float>(i) / kCols;
                 const float x = tx * 2.0f - 1.0f;
-                const float u = x * std::sqrt(1.0f - lens * y * y);
-                const float v = y * std::sqrt(1.0f - lens * x * x);
                 SDL_Vertex vert{};
-                vert.position = {cx + u * halfW, cy + v * halfH};
+                vert.position = {cx + x * halfW, cy + y * halfH};
                 vert.color = white;
                 vert.tex_coord = {tx, ty};
                 vertices.push_back(vert);
@@ -334,8 +317,8 @@ struct WearPresenter {
                 indices.insert(indices.end(), {a, b, c, b, d, c});
             }
         }
-        LOGI("Presenter: %dx%d %s mode=%d half=%.1fx%.1f lens=%.3f", winW, winH,
-             round ? "round" : "square", mode, halfW, halfH, lens);
+        LOGI("Presenter: %dx%d %s mode=%d half=%.1fx%.1f", winW, winH,
+             round ? "round" : "square", mode, halfW, halfH);
     }
 
     void draw(SDL_Renderer *renderer, SDL_Texture *texture) const {

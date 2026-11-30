@@ -78,8 +78,9 @@ int MGSWear_GetScreenMode(void) {
 }
 
 void MGSWear_CycleScreenMode(void) {
-    s_screenMode = (s_screenMode + 1) % 3;
-    LOGI("Screen Mode switched to: %d (0=Auto/HUD lens, 1=Full 4:3, 2=Fill)", s_screenMode);
+    // Two choices: the whole frame (Auto) and Fill. Full 4:3 is the same as Auto.
+    s_screenMode = s_screenMode == MGSWEAR_SCREEN_FILL ? MGSWEAR_SCREEN_AUTO : MGSWEAR_SCREEN_FILL;
+    LOGI("Screen Mode switched to: %d (0=whole 4:3 frame, 2=Fill)", s_screenMode);
 }
 
 bool MGSWear_IsScreenRound(void) {
@@ -178,7 +179,8 @@ JNIEXPORT void JNICALL __attribute__((visibility("default")))
 Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetScreenMode(JNIEnv *env, jclass clazz, jint mode) {
     (void)env;
     (void)clazz;
-    if (mode >= 0 && mode < 3) s_screenMode = mode;
+    if (mode == MGSWEAR_SCREEN_FILL) s_screenMode = MGSWEAR_SCREEN_FILL;
+    else if (mode >= 0 && mode < 3) s_screenMode = MGSWEAR_SCREEN_AUTO;
 }
 
 JNIEXPORT jint JNICALL __attribute__((visibility("default")))
