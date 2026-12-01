@@ -17,10 +17,16 @@
 #if defined(_WIN32)
 #include <windows.h>
 #endif
+#define GL_UPDATER_IMPLEMENTATION
+#include "gl_updater.h"
 namespace fs = std::filesystem;
 
 int main(int argc, char **argv) {
   if (argc != 4) { std::cerr << "Usage: mgs-frontend STATE ACTION BIG_PICTURE\n"; return 2; }
+#ifdef MGS_RELEASE_VERSION
+  // Atualização automática por apps.gustavolara.pro: o pacote é a pasta acima de bin/
+  gl_updater_start_up("mgsone-recomp-wearos", MGS_RELEASE_VERSION, 1);
+#endif
   const fs::path statePath = argv[1], actionPath = argv[2];
   const fs::path releasedPath=statePath.parent_path()/"controllers-released";
   ps1::input::ControllerHub::configureBeforeSDL();

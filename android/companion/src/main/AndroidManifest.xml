@@ -47,5 +47,7 @@
                 <data android:mimeType="application/*" />
             </intent-filter>
         </activity>
+        <!-- Atualização automática e avisos (gl-updater, apps.gustavolara.pro) -->
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="mgsone-recomp-wearos-companion" />
     </application>
 </manifest>

@@ -138,6 +138,12 @@ Useful properties: `-Pmgs.abis=arm64-v8a` (single ABI), `-Pmgs.compileJobs=4` (c
 compiles; each recompiled shard needs 1–2 GB of RAM), and `-Pmgs.signing=/path/release.properties`
 (`storeFile`, `storePassword`, `keyAlias`, `keyPassword`). Without signing, release APKs are unsigned.
 
+Auto-update: every APK carries `android/gl-updater` (a copy of `apps-hub/android/gl-updater`), which installs
+newer release builds from `apps.gustavolara.pro`. Publish with
+`../apps-hub/publish.py android mgsone-recomp-wearos-wear <watch.apk> --channel wearos`,
+`../apps-hub/publish.py android mgsone-recomp-wearos-companion <companion.apk> --channel android` and
+`../apps-hub/publish.py android mgsone-recomp-wearos <phone.apk> --channel android`.
+
 **Linux desktop** (CMake 3.20+, Ninja, a C++20 compiler, SDL2, Vulkan headers, `glslc`, Python 3.11+):
 
 ```bash

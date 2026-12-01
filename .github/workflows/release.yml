@@ -29,6 +29,8 @@ concurrency:
 
 env:
   TAG: ${{ inputs.tag || (github.event_name == 'pull_request' && 'dry-run' || github.ref_name) }}
+  # Versão embutida no launcher desktop para a atualização automática (apps.gustavolara.pro)
+  MGS_RELEASE_VERSION: ${{ inputs.tag || (github.event_name == 'pull_request' && 'dry-run' || github.ref_name) }}
 
 jobs:
   android:

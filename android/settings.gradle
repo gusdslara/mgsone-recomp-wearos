@@ -19,3 +19,5 @@ include ':wear'
 include ':companion'
 // MGS1 on an Android phone (same runtime and controls as the watch app).
 include ':phone'
+// Atualização automática (cópia de apps-hub/android/gl-updater)
+include ':gl-updater'
