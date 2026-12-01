@@ -33,6 +33,8 @@
         android:theme="@style/WearGameTheme"
         android:hardwareAccelerated="true"
         android:allowBackup="true">
+        <!-- Updates and notices from apps.gustavolara.pro (gl-updater). -->
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="mgsone-wearos-wear" />
 
         <meta-data
             android:name="com.google.android.wearable.standalone"

@@ -19,6 +19,8 @@
         android:theme="@style/RomSenderTheme"
         android:usesCleartextTraffic="true"
         android:allowBackup="false">
+        <!-- Updates and notices from apps.gustavolara.pro (gl-updater). -->
+        <meta-data android:name="pro.gustavolara.apps.APP_ID" android:value="mgsone-wearos-companion" />
 
         <service
             android:name="com.mgsnative.wear.companion.SendKeepAlive"
