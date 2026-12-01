@@ -1,24 +1,15 @@
 name: Release
 
-# Builds every supported platform from a version tag and attaches the packages to the
-# GitHub Release. No job ever reads disc images: the game translation is compiled from the
-# tracked engine/ps1Runtime/src/recompiled_out*.cpp sources and the user's own discs are
-# imported at runtime.
+# PAUSADO (bring your own ROM). As releases antigas compilavam a tradução do jogo (recompiled_out*.cpp)
+# dentro dos pacotes e foram retiradas. Este workflow só volta a rodar por tag quando o código do jogo
+# for gerado e compilado no aparelho do jogador a partir do disco dele (modelo do FFTARecomp com TinyCC).
+# Até lá ele só roda manualmente e, sem a tradução no repositório, produz builds com o stub.
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
         description: Release tag to attach to (builds the ref this workflow runs on)
         required: true
-  # Dry run of the packaging jobs (no publishing) when the release tooling changes.
-  pull_request:
-    paths:
-      - .github/workflows/release.yml
-      - scripts/package_*.py
-      - scripts/build_windows.py
-      - scripts/prepare_windows_sdk.py
 
 permissions:
   contents: read

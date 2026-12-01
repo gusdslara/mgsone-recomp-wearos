@@ -27,3 +27,8 @@ local.properties
 *.mcd
 *.ps1s
 *.mgsc
+
+# Bring your own ROM: tradução e dados gerados do disco do jogador nunca entram no repositório
+engine/ps1Runtime/src/recompiled_out*
+!engine/ps1Runtime/src/recompiled_out_stub.cpp
+engine/ps1Runtime/src/games/mgs_animation_signatures.inc

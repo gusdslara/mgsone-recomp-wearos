@@ -19,7 +19,13 @@ struct AnimationSignature {
   SurfaceKind kind;
   std::span<const uint8_t> bytes;
 };
+#if __has_include("../../ps1Runtime/src/games/mgs_animation_signatures.inc")
 #include "../../ps1Runtime/src/games/mgs_animation_signatures.inc"
+#else
+static constexpr std::array<AnimationSignature, 0> animationSignatures{};
+#endif
+#define MGS_REQUIRE_SIGNATURES() \
+  if (std::size(animationSignatures) == 0) GTEST_SKIP() << "assinaturas geradas do disco ausentes (bring your own ROM)"
 
 class MgsSurfaceEffectsTest : public ::testing::Test {
 protected:
@@ -69,6 +75,7 @@ protected:
 }
 
 TEST_F(MgsSurfaceEffectsTest, FullBytecodeIdentityAndAtlasAreRequired) {
+  MGS_REQUIRE_SIGNATURES();
   for (const auto &s : animationSignatures) {
     SCOPED_TRACE(s.symbol);animation(s);
     const auto before=ram;
@@ -125,6 +132,7 @@ TEST_F(MgsSurfaceEffectsTest, BubblesPreserveAuthoredDepthOffsetWithoutMovingGeo
 }
 
 TEST_F(MgsSurfaceEffectsTest, AuthoredParticlesRetainSignedOrderingDepth) {
+  MGS_REQUIRE_SIGNATURES();
   for(const auto &signature : animationSignatures) {
     SCOPED_TRACE(signature.symbol);animation(signature);
     for(const int offset : {2000,0,-200}) {
@@ -140,6 +148,7 @@ TEST_F(MgsSurfaceEffectsTest, AuthoredParticlesRetainSignedOrderingDepth) {
 }
 
 TEST_F(MgsSurfaceEffectsTest, ExplosionVolumeUsesLiveCenteredExtentNotOrderingOffset) {
+  MGS_REQUIRE_SIGNATURES();
   for (const auto &signature : animationSignatures) {
     if (signature.kind != SurfaceKind::Explosion) continue;
     SCOPED_TRACE(signature.symbol);
@@ -394,6 +403,7 @@ TEST_F(MgsSurfaceEffectsTest, RadarNoiseRequiresJammingStateAndOwnedMenuAllocati
 }
 
 TEST_F(MgsSurfaceEffectsTest, SnowStormAllowsOnlyTheConstructedLifetimeOperand) {
+  MGS_REQUIRE_SIGNATURES();
   animation(animationSignatures[0]);
   constexpr std::array<uint8_t,21> bytes{0,16,1,0,5,1,254,12,0,9,1,255,8,0,0,0,2,0,1,13,15};
   uint16_t hash=0;for(unsigned char c:std::string_view("snow_ex1")) hash=uint16_t((hash<<5)|(hash>>11))+c;
