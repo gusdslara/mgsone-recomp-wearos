@@ -100,7 +100,6 @@ bool pumpEvents() {
 }
 
 void showError(SDL_Renderer *r, const std::string &line) {
-  LOGE("BYO prepare failed: %s", line.c_str());
   const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(8);
   while (std::chrono::steady_clock::now() < until && pumpEvents()) {
     drawScreen(r, "Nao deu para preparar", line, 0.0f, false,
@@ -163,10 +162,15 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
     fs::remove_all(workDir, ignored); // leftovers of an interrupted run
     discFiles(discPath, workDir, options.cue, options.image);
     options.workDir = workDir;
-    options.campaign = true;
+    // Boot overlays only, like the C++ builds that shipped: the campaign set
+    // (73 overlays, ~51k functions) is ~194 MB of ARM code under TinyCC, far
+    // beyond a 32-bit watch process and the +-32 MB reach of ARM calls.
+    // Other stages run through the interpreter, as before.
+    options.campaign = false;
     identity = mgsbyo::translationIdentity(
         mgsbyo::discExecutableDigest(options.image), options.campaign);
   } catch (const std::exception &e) {
+    LOGE("BYO disc: %s", e.what());
     showError(renderer, e.what());
     return nullptr;
   }
@@ -187,6 +191,7 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
       return loaded;
     } catch (const std::exception &e) {
       reason = e.what();
+      LOGE("BYO load: %s", reason.c_str());
       return nullptr;
     }
   };
@@ -217,6 +222,7 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
              (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                  std::chrono::steady_clock::now() - started).count());
       } catch (const std::exception &e) {
+        LOGE("BYO prepare: %s", e.what());
         std::lock_guard lock(progress.mutex);
         progress.error = e.what();
       }
