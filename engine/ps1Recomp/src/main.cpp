@@ -68,10 +68,9 @@ void writeGeneratedFile(const std::filesystem::path &path,
 }
 
 bool isGeneratedShard(const std::filesystem::path &path,
-                      std::string_view stem) {
+                      std::string_view stem, std::string_view suffix) {
   const std::string name = path.filename().string();
   const std::string prefix = std::string(stem) + ".part";
-  constexpr std::string_view suffix = ".cpp";
   if (!name.starts_with(prefix) || !name.ends_with(suffix) ||
       name.size() <= prefix.size() + suffix.size()) {
     return false;
@@ -87,10 +86,11 @@ void removeGeneratedShards(const std::filesystem::path &outputPath) {
                                               ? outputPath.parent_path()
                                               : std::filesystem::path(".");
   const std::string stem = outputPath.stem().string();
+  const std::string suffix = outputPath.extension().string();
   std::error_code error;
   for (const auto &entry : std::filesystem::directory_iterator(directory)) {
     if (!entry.is_regular_file() ||
-        !isGeneratedShard(entry.path(), stem)) {
+        !isGeneratedShard(entry.path(), stem, suffix)) {
       continue;
     }
     std::filesystem::remove(entry.path(), error);
@@ -192,6 +192,7 @@ void writeShardedTranslation(const std::filesystem::path &outputPath,
   const auto definitions = findGeneratedDefinitions(body);
 
   const std::string stem = outputPath.stem().string();
+  const std::string suffix = outputPath.extension().string();
   const std::filesystem::path directory = outputPath.has_parent_path()
                                               ? outputPath.parent_path()
                                               : std::filesystem::path(".");
@@ -224,7 +225,7 @@ void writeShardedTranslation(const std::filesystem::path &outputPath,
   // Fresh translations and new functions still use largest-first balancing.
   std::unordered_map<std::string, std::size_t> previousShards;
   for (std::size_t index = 0; index < shardCount; ++index) {
-    std::ifstream previous(directory / fmt::format("{}.part{:03}.cpp", stem, index));
+    std::ifstream previous(directory / fmt::format("{}.part{:03}{}", stem, index, suffix));
     if (!previous) { previousShards.clear(); break; }
     const std::string source((std::istreambuf_iterator<char>(previous)), {});
     if (source == include) continue; // an intentionally empty shard
@@ -236,7 +237,7 @@ void writeShardedTranslation(const std::filesystem::path &outputPath,
     }
   }
   // Resizing the partition set requires a fresh balance.
-  if (std::filesystem::exists(directory / fmt::format("{}.part{:03}.cpp", stem, shardCount)))
+  if (std::filesystem::exists(directory / fmt::format("{}.part{:03}{}", stem, shardCount, suffix)))
     previousShards.clear();
   for (const auto &definition : definitions) {
     const auto previous = previousShards.find(definition.name);
@@ -271,7 +272,7 @@ void writeShardedTranslation(const std::filesystem::path &outputPath,
   std::set<std::filesystem::path> expectedShards;
   for (std::size_t index = 0; index < shardCount; ++index) {
     const std::filesystem::path shardPath =
-        directory / fmt::format("{}.part{:03}.cpp", stem, index);
+        directory / fmt::format("{}.part{:03}{}", stem, index, suffix);
     expectedShards.insert(shardPath.lexically_normal());
     writeGeneratedFile(shardPath, shards[index]);
   }
@@ -279,7 +280,7 @@ void writeShardedTranslation(const std::filesystem::path &outputPath,
   std::error_code error;
   for (const auto &entry : std::filesystem::directory_iterator(directory)) {
     if (!entry.is_regular_file() ||
-        !isGeneratedShard(entry.path(), stem) ||
+        !isGeneratedShard(entry.path(), stem, suffix) ||
         expectedShards.count(entry.path().lexically_normal()) != 0) {
       continue;
     }
@@ -621,13 +622,32 @@ static std::vector<uint32_t> detectRelocatedJumpTable(
 }
 
 int main(int argc, char *argv[]) {
-  if (argc < 2) {
-    fmt::print("Usage: ps1Recomp <config.toml> [output_file.cpp]\n");
+  // Output language: C++ for the host build (linked with the runtime), or C
+  // for the player's device, compiled there by libtcc against recomp_abi.h.
+  // Inferred from the output extension unless --lang=c|cpp is given.
+  std::vector<std::string> positional;
+  std::string languageArg;
+  for (int i = 1; i < argc; ++i) {
+    const std::string_view arg = argv[i];
+    if (arg.starts_with("--lang="))
+      languageArg = std::string(arg.substr(7));
+    else
+      positional.emplace_back(arg);
+  }
+  if (positional.empty() || positional.size() > 2 ||
+      (!languageArg.empty() && languageArg != "c" && languageArg != "cpp")) {
+    fmt::print("Usage: ps1Recomp <config.toml> [output_file.cpp|.c] "
+               "[--lang=c|cpp]\n");
     return 1;
   }
 
-  std::string config_path = argv[1];
-  std::string output_path = (argc >= 3) ? argv[2] : "recompiled_out.cpp";
+  std::string config_path = positional[0];
+  std::string output_path =
+      positional.size() >= 2 ? positional[1] : "recompiled_out.cpp";
+  const bool emitC =
+      languageArg.empty()
+          ? std::filesystem::path(output_path).extension() == ".c"
+          : languageArg == "c";
 
   try {
     const auto config = toml::parse(config_path);
@@ -778,34 +798,49 @@ int main(int argc, char *argv[]) {
       fmt::print("HLE functions ([[hle_functions]]): {}\n", hleFunctions.size());
     }
 
-    std::string result_cpp = "// Generated by ps1Recomp\n";
-    result_cpp += "#include <cstdint>\n";
-    result_cpp += "#include <cstdlib>\n";
-    result_cpp += "#include <fmt/format.h>\n";
-    result_cpp += "#include <runtime/ps1_runtime_macros.h>\n";
-    result_cpp += "#include <runtime/cpu_context.h>\n";
-    result_cpp += "#include <runtime/gte.h>\n";
-    result_cpp += "#include <runtime/mips_interpreter.h>\n";
-    result_cpp +=
-        "#if defined(__GNUC__) && !defined(__clang__)\n"
-        "#define PS1_RECOMP_HOT_OPTIMIZE "
-        "__attribute__((hot, optimize(\"O2\")))\n"
-        "#else\n"
-        "#define PS1_RECOMP_HOT_OPTIMIZE\n"
-        "#endif\n";
-    // Generated functions use the stable helpers in ps1_runtime_macros.h;
-    // pulling the complete BIOS/Memory/GPU device graph here made every
-    // renderer header edit rebuild the multi-megabyte game translation unit.
-    result_cpp += "\n";
-    result_cpp += "// Forward declaration for OOB dispatch\n";
-    result_cpp += "void recomp_dispatch(uint8_t* rdram, recomp_context* ctx, "
-                  "uint32_t addr);\n\n";
-    result_cpp +=
-        "void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, "
-        "uint32_t addr);\n\n";
-    result_cpp +=
-        "static bool recomp_try_static_interpreter(uint8_t* rdram, "
-        "recomp_context* ctx, uint32_t addr);\n\n";
+    std::string result_cpp;
+    if (emitC) {
+      if (!interpreterRegions.empty())
+        throw std::runtime_error(
+            "interpreter_regions have no C translation yet (use --lang=cpp)");
+      if (!hleOverrides.empty())
+        throw std::runtime_error(
+            "hle_overrides have no C translation yet (use --lang=cpp)");
+      // Freestanding: the device has no C library headers, only the ABI.
+      result_cpp += "/* Generated by ps1Recomp (C, recomp_abi.h) */\n";
+      result_cpp += "#include <runtime/recomp_abi.h>\n";
+      result_cpp += "typedef recomp_abi_ctx recomp_context;\n";
+      result_cpp += "#define PS1_RECOMP_HOT_OPTIMIZE\n\n";
+    } else {
+      result_cpp = "// Generated by ps1Recomp\n";
+      result_cpp += "#include <cstdint>\n";
+      result_cpp += "#include <cstdlib>\n";
+      result_cpp += "#include <fmt/format.h>\n";
+      result_cpp += "#include <runtime/ps1_runtime_macros.h>\n";
+      result_cpp += "#include <runtime/cpu_context.h>\n";
+      result_cpp += "#include <runtime/gte.h>\n";
+      result_cpp += "#include <runtime/mips_interpreter.h>\n";
+      result_cpp +=
+          "#if defined(__GNUC__) && !defined(__clang__)\n"
+          "#define PS1_RECOMP_HOT_OPTIMIZE "
+          "__attribute__((hot, optimize(\"O2\")))\n"
+          "#else\n"
+          "#define PS1_RECOMP_HOT_OPTIMIZE\n"
+          "#endif\n";
+      // Generated functions use the stable helpers in ps1_runtime_macros.h;
+      // pulling the complete BIOS/Memory/GPU device graph here made every
+      // renderer header edit rebuild the multi-megabyte game translation unit.
+      result_cpp += "\n";
+      result_cpp += "// Forward declaration for OOB dispatch\n";
+      result_cpp += "void recomp_dispatch(uint8_t* rdram, recomp_context* ctx, "
+                    "uint32_t addr);\n\n";
+      result_cpp +=
+          "void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, "
+          "uint32_t addr);\n\n";
+      result_cpp +=
+          "static bool recomp_try_static_interpreter(uint8_t* rdram, "
+          "recomp_context* ctx, uint32_t addr);\n\n";
+    }
 
     const auto &functions =
         toml::find<std::vector<toml::value>>(config, "functions");
@@ -961,7 +996,8 @@ int main(int argc, char *argv[]) {
     // happens at runtime via psyq_registry), and ensure each HLE'd address
     // has a translation-unit-local symbol name.
     if (!hleFunctions.empty()) {
-      result_cpp += ps1recomp::emitHleForwardDecl(ps1recomp::HleStub{});
+      if (!emitC)
+        result_cpp += ps1recomp::emitHleForwardDecl(ps1recomp::HleStub{});
       for (const auto &[addr, hleName] : hleFunctions) {
         if (!addr_to_name.count(addr)) {
           addr_to_name[addr] = fmt::format("func_{:08X}", addr);
@@ -1023,6 +1059,7 @@ int main(int argc, char *argv[]) {
     result_cpp += kTranslationDefinitionsBegin;
 
     InstructionEmitter emitter;
+    emitter.setOutputLanguage(emitC ? OutputLanguage::C : OutputLanguage::Cpp);
     emitter.setFuncResolver([&addr_to_name](uint32_t addr) {
       if (addr_to_name.count(addr))
         return addr_to_name[addr];
@@ -1621,6 +1658,10 @@ int main(int argc, char *argv[]) {
         } else {
           body = "/* PsyQ Stub */";
         }
+        if (emitC && body.find("ps1::") != std::string::npos) {
+          throw std::runtime_error(fmt::format(
+              "stub {} has no C translation yet (use --lang=cpp)", name));
+        }
 
         result_cpp += fmt::format(
             "void {}(uint8_t* rdram, recomp_context* ctx) {{ {} }}\n",
@@ -1934,179 +1975,273 @@ int main(int argc, char *argv[]) {
 
     result_cpp += kTranslationDefinitionsEnd;
 
-    // Emit overlay table
-    // Runtime uses this to know which overlays exist and their address ranges
-    if (overlayHandler.overlayCount() > 0) {
-      result_cpp += "\n// Overlay Table\n";
-      result_cpp += "#include <vector>\n";
-      result_cpp += "#include <string>\n\n";
-      result_cpp += "struct OverlayInfo {\n";
-      result_cpp += "    std::string name;\n";
-      result_cpp += "    uint32_t ramBase;\n";
-      result_cpp += "    uint32_t size;\n";
-      result_cpp += "    int index;\n";
-      result_cpp += "};\n\n";
-      result_cpp += "static std::vector<OverlayInfo> recomp_overlay_table = {\n";
-      int idx = 0;
-      for (const auto &ovl : overlayHandler.overlays()) {
-        result_cpp += fmt::format(
-            "    {{ \"{}\", 0x{:08X}, {}, {} }},\n", ovl.name, ovl.ramBase,
-            ovl.size, idx++);
+    if (emitC) {
+      // The device runtime owns dispatch (null guard, KSEG mirrors, BIOS
+      // vectors, private-label interpreter, deferred tails, fatal report);
+      // the translation only exports sorted tables through recomp_abi_module.
+      std::vector<ConfiguredRange> privateRanges;
+      for (const ConfiguredRange &range : configuredRanges) {
+        if (range.start >= range.end || hleFunctions.count(range.start) ||
+            missingFunctions.count(range.start))
+          continue;
+        privateRanges.push_back(range);
       }
-      result_cpp += "};\n\n";
-    }
+      auto nullOverlayReturns = [](std::string body) {
+        constexpr std::string_view from = "return nullptr;";
+        for (std::size_t at = body.find(from); at != std::string::npos;
+             at = body.find(from, at))
+          body.replace(at, from.size(), "return 0;");
+        return body;
+      };
+      auto entryTable = [](std::string_view name,
+                           const std::map<uint32_t, std::string> &entries) {
+        std::string out =
+            fmt::format("static const recomp_abi_entry {}[] = {{\n", name);
+        for (const auto &[addr, fn] : entries)
+          out += fmt::format("    {{0x{:08X}u, {}}},\n", addr, fn);
+        if (entries.empty())
+          out += "    {0u, 0},\n"; // C has no empty arrays; count stays 0
+        out += "};\n";
+        return out;
+      };
 
-    result_cpp += "\n// Static interpreter fallbacks for private labels\n";
-    result_cpp +=
-        "static bool recomp_try_static_interpreter(uint8_t* rdram, "
-        "recomp_context* ctx, uint32_t addr) {\n";
-    result_cpp +=
-        "    const uint32_t normalized = (addr & 0x1FFFFFFFu) | "
-        "0x80000000u;\n";
-    for (const auto &region : interpreterRegions) {
-      result_cpp += fmt::format(
-          "    if (normalized >= 0x{:08X}u && normalized < 0x{:08X}u) {{\n"
-          "        if (!ps1::mips::interpretStaticCall(rdram, ctx, "
-          "normalized, 0x{:08X}u, 0x{:08X}u)) std::abort();\n"
-          "        return true;\n"
-          "    }}\n",
-          region.start, region.end, region.start, region.end);
-    }
-    result_cpp +=
-        "    // Indirect callbacks may target executable labels inside a "
-        "known function body. Search from the latest owner backwards so "
-        "nested/overlapping analyzer ranges select the most specific body.\n"
-        "    struct PrivateRange { uint32_t start; uint32_t end; };\n"
-        "    static constexpr PrivateRange privateRanges[] = {\n";
-    std::vector<ConfiguredRange> privateRanges;
-    for (const ConfiguredRange &range : configuredRanges) {
-      if (range.start >= range.end || hleFunctions.count(range.start) ||
-          hleOverrides.count(range.start) || missingFunctions.count(range.start))
-        continue;
-      privateRanges.push_back(range);
+      result_cpp += "\n/* Runtime service table, set by recomp_module_init. */\n";
+      result_cpp += "const recomp_rt_api *recomp_rt;\n\n";
       result_cpp +=
-          fmt::format("        {{0x{:08X}u, 0x{:08X}u}},\n", range.start,
-                      range.end);
-    }
-    result_cpp += "    };\n";
-    if (!privateRanges.empty()) {
-      // configuredRanges is start-sorted but may contain nested functions.
-      // A prefix maximum lets the generated binary lookup stop only when it
-      // has proven that no earlier owner can contain the address. This keeps
-      // the old "latest containing range wins" rule exactly while replacing
-      // the 968-way reverse scan paid by every Crash 3 callback and heap-code
-      // dispatch.
+          "static recomp_abi_fn recomp_lookup_overlay(const uint8_t* rdram, "
+          "uint32_t addr, uint32_t resume) {\n"
+          "    const uint32_t normalized = (addr & 0x1fffffffu) | "
+          "0x80000000u;\n"
+          "    (void)rdram; (void)normalized;\n"
+          "    if (resume) {\n";
+      result_cpp += nullOverlayReturns(overlayResumeBody);
+      result_cpp += "    } else {\n" + nullOverlayReturns(overlayLookupBody) +
+                    "    }\n    return 0;\n}\n\n";
+      result_cpp += entryTable("recomp_functions", addr_to_name);
+      result_cpp += entryTable("recomp_resume_points", resume_to_name);
+      result_cpp += entryTable("recomp_entry_aliases", entry_alias_to_name);
+      result_cpp += "static const recomp_abi_range recomp_private_ranges[] = {\n";
+      for (const ConfiguredRange &range : privateRanges)
+        result_cpp += fmt::format("    {{0x{:08X}u, 0x{:08X}u}},\n",
+                                  range.start, range.end);
+      if (privateRanges.empty())
+        result_cpp += "    {0u, 0u},\n";
+      result_cpp += "};\n";
       result_cpp +=
-          "    static constexpr uint32_t privatePrefixMaxEnd[] = {\n";
+          "static const uint32_t recomp_private_prefix_max_end[] = {\n";
       uint32_t prefixMaxEnd = 0;
       for (const ConfiguredRange &range : privateRanges) {
         prefixMaxEnd = std::max(prefixMaxEnd, range.end);
-        result_cpp += fmt::format("        0x{:08X}u,\n", prefixMaxEnd);
+        result_cpp += fmt::format("    0x{:08X}u,\n", prefixMaxEnd);
+      }
+      if (privateRanges.empty())
+        result_cpp += "    0u,\n";
+      result_cpp += "};\n\n";
+
+      const auto startFunction = addr_to_name.find(entry_point);
+      result_cpp += fmt::format(
+          "static recomp_abi_module recomp_module;\n\n"
+          "const recomp_abi_module *recomp_module_init(const recomp_rt_api "
+          "*rt) {{\n"
+          "    if (rt == 0 || rt->abi_version != RECOMP_ABI_VERSION ||\n"
+          "        rt->struct_size < sizeof(recomp_rt_api))\n"
+          "        return 0;\n"
+          "    recomp_rt = rt;\n"
+          "    recomp_module.abi_version = RECOMP_ABI_VERSION;\n"
+          "    recomp_module.struct_size = sizeof(recomp_abi_module);\n"
+          "    recomp_module.functions = recomp_functions;\n"
+          "    recomp_module.function_count = {}u;\n"
+          "    recomp_module.resume_points = recomp_resume_points;\n"
+          "    recomp_module.resume_count = {}u;\n"
+          "    recomp_module.entry_aliases = recomp_entry_aliases;\n"
+          "    recomp_module.entry_alias_count = {}u;\n"
+          "    recomp_module.private_ranges = recomp_private_ranges;\n"
+          "    recomp_module.private_prefix_max_end = "
+          "recomp_private_prefix_max_end;\n"
+          "    recomp_module.private_range_count = {}u;\n"
+          "    recomp_module.lookup_overlay = recomp_lookup_overlay;\n"
+          "    recomp_module.start = {};\n"
+          "    return &recomp_module;\n"
+          "}}\n",
+          addr_to_name.size(), resume_to_name.size(),
+          entry_alias_to_name.size(), privateRanges.size(),
+          startFunction == addr_to_name.end() ? std::string("0")
+                                              : startFunction->second);
+    } else {
+      // Emit overlay table
+      // Runtime uses this to know which overlays exist and their address ranges
+      if (overlayHandler.overlayCount() > 0) {
+        result_cpp += "\n// Overlay Table\n";
+        result_cpp += "#include <vector>\n";
+        result_cpp += "#include <string>\n\n";
+        result_cpp += "struct OverlayInfo {\n";
+        result_cpp += "    std::string name;\n";
+        result_cpp += "    uint32_t ramBase;\n";
+        result_cpp += "    uint32_t size;\n";
+        result_cpp += "    int index;\n";
+        result_cpp += "};\n\n";
+        result_cpp += "static std::vector<OverlayInfo> recomp_overlay_table = {\n";
+        int idx = 0;
+        for (const auto &ovl : overlayHandler.overlays()) {
+          result_cpp += fmt::format(
+              "    {{ \"{}\", 0x{:08X}, {}, {} }},\n", ovl.name, ovl.ramBase,
+              ovl.size, idx++);
+        }
+        result_cpp += "};\n\n";
+      }
+
+      result_cpp += "\n// Static interpreter fallbacks for private labels\n";
+      result_cpp +=
+          "static bool recomp_try_static_interpreter(uint8_t* rdram, "
+          "recomp_context* ctx, uint32_t addr) {\n";
+      result_cpp +=
+          "    const uint32_t normalized = (addr & 0x1FFFFFFFu) | "
+          "0x80000000u;\n";
+      for (const auto &region : interpreterRegions) {
+        result_cpp += fmt::format(
+            "    if (normalized >= 0x{:08X}u && normalized < 0x{:08X}u) {{\n"
+            "        if (!ps1::mips::interpretStaticCall(rdram, ctx, "
+            "normalized, 0x{:08X}u, 0x{:08X}u)) std::abort();\n"
+            "        return true;\n"
+            "    }}\n",
+            region.start, region.end, region.start, region.end);
       }
       result_cpp +=
-          "    };\n"
-          "    constexpr size_t privateRangeCount = "
-          "sizeof(privateRanges) / sizeof(privateRanges[0]);\n"
-          "    size_t low = 0;\n"
-          "    size_t high = privateRangeCount;\n"
-          "    while (low < high) {\n"
-          "        const size_t middle = low + (high - low) / 2;\n"
-          "        if (privateRanges[middle].start <= normalized) low = middle + 1;\n"
-          "        else high = middle;\n"
+          "    // Indirect callbacks may target executable labels inside a "
+          "known function body. Search from the latest owner backwards so "
+          "nested/overlapping analyzer ranges select the most specific body.\n"
+          "    struct PrivateRange { uint32_t start; uint32_t end; };\n"
+          "    static constexpr PrivateRange privateRanges[] = {\n";
+      std::vector<ConfiguredRange> privateRanges;
+      for (const ConfiguredRange &range : configuredRanges) {
+        if (range.start >= range.end || hleFunctions.count(range.start) ||
+            hleOverrides.count(range.start) || missingFunctions.count(range.start))
+          continue;
+        privateRanges.push_back(range);
+        result_cpp +=
+            fmt::format("        {{0x{:08X}u, 0x{:08X}u}},\n", range.start,
+                        range.end);
+      }
+      result_cpp += "    };\n";
+      if (!privateRanges.empty()) {
+        // configuredRanges is start-sorted but may contain nested functions.
+        // A prefix maximum lets the generated binary lookup stop only when it
+        // has proven that no earlier owner can contain the address. This keeps
+        // the old "latest containing range wins" rule exactly while replacing
+        // the 968-way reverse scan paid by every Crash 3 callback and heap-code
+        // dispatch.
+        result_cpp +=
+            "    static constexpr uint32_t privatePrefixMaxEnd[] = {\n";
+        uint32_t prefixMaxEnd = 0;
+        for (const ConfiguredRange &range : privateRanges) {
+          prefixMaxEnd = std::max(prefixMaxEnd, range.end);
+          result_cpp += fmt::format("        0x{:08X}u,\n", prefixMaxEnd);
+        }
+        result_cpp +=
+            "    };\n"
+            "    constexpr size_t privateRangeCount = "
+            "sizeof(privateRanges) / sizeof(privateRanges[0]);\n"
+            "    size_t low = 0;\n"
+            "    size_t high = privateRangeCount;\n"
+            "    while (low < high) {\n"
+            "        const size_t middle = low + (high - low) / 2;\n"
+            "        if (privateRanges[middle].start <= normalized) low = middle + 1;\n"
+            "        else high = middle;\n"
+            "    }\n"
+            "    for (size_t i = low; i-- > 0;) {\n"
+            "        const PrivateRange& range = privateRanges[i];\n"
+            "        if (normalized < range.end) {\n"
+            "            if (!ps1::mips::interpretStaticPrivateCall("
+            "rdram, ctx, normalized, range.start, range.end)) std::abort();\n"
+            "            return true;\n"
+            "        }\n"
+            "        if (i == 0 || privatePrefixMaxEnd[i - 1] <= normalized) break;\n"
+            "    }\n";
+      }
+      result_cpp += "    return false;\n}\n\n";
+
+      // Emit dispatch table
+      // This allows CALL_INDIRECT / JUMP_INDIRECT to resolve
+      // addresses to recompiled functions at runtime.
+      // Uses std::unordered_map for O(1) average-case lookup.
+      result_cpp += "\n// Dispatch Table\n";
+      result_cpp += "// Maps PS1 addresses to recompiled function pointers\n";
+      result_cpp += "// Populated once at startup, queried on every indirect call/jump\n\n";
+      result_cpp += "#include <unordered_map>\n";
+      result_cpp += "#include <cstdlib>\n"; // getenv, abort
+      result_cpp += "#include <cstring>\n"; // strcmp
+      result_cpp += "#include <cstdio>\n\n"; // fflush
+      result_cpp +=
+          "typedef void (*recomp_func_t)(uint8_t*, recomp_context*);\n\n";
+
+      result_cpp += "static recomp_func_t recomp_lookup_overlay(uint8_t* rdram, uint32_t addr, bool resume = false) {\n    const uint32_t normalized = (addr & 0x1fffffffu) | 0x80000000u;\n    if (resume) {\n";
+      result_cpp += overlayResumeBody;
+      result_cpp += "    } else {\n" + overlayLookupBody + "    }\n    return nullptr;\n}\n\n";
+
+      // Global dispatch table (unordered_map)
+      result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_func_table;\n";
+      result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_resume_table;\n";
+      result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_entry_alias_table;\n";
+      result_cpp += "static bool recomp_table_ready = false;\n\n";
+
+      // Init function: populate the map once
+      result_cpp += "void recomp_init_dispatch_table() {\n";
+      result_cpp += fmt::format("    recomp_func_table.reserve({});\n",
+                                addr_to_name.size() + 16);
+      result_cpp += fmt::format("    recomp_resume_table.reserve({});\n",
+                                resume_to_name.size() + 16);
+      result_cpp += fmt::format("    recomp_entry_alias_table.reserve({});\n",
+                                entry_alias_to_name.size() + 16);
+      for (const auto &[addr, name] : addr_to_name) {
+        result_cpp += fmt::format("    recomp_func_table[0x{:08X}] = {};\n", addr, name);
+      }
+      for (const auto &[addr, name] : resume_to_name) {
+        result_cpp += fmt::format("    recomp_resume_table[0x{:08X}] = {};\n",
+                                  addr, name);
+      }
+      for (const auto &[addr, name] : entry_alias_to_name) {
+        result_cpp += fmt::format(
+            "    recomp_entry_alias_table[0x{:08X}] = {};\n", addr, name);
+      }
+      result_cpp += "    recomp_table_ready = true;\n";
+      result_cpp += "}\n\n";
+
+      // Lookup function
+      result_cpp += "recomp_func_t recomp_lookup(uint32_t addr) {\n";
+      result_cpp += "    auto it = recomp_func_table.find(addr);\n";
+      result_cpp += "    return (it != recomp_func_table.end()) ? it->second : nullptr;\n";
+      result_cpp += "}\n\n";
+
+      result_cpp +=
+          "recomp_func_t recomp_lookup_entry_alias(uint32_t addr) {\n"
+          "    auto it = recomp_entry_alias_table.find(addr);\n"
+          "    return (it != recomp_entry_alias_table.end()) ? it->second : "
+          "nullptr;\n"
+          "}\n\n";
+
+      result_cpp +=
+          "void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, "
+          "uint32_t addr) {\n"
+          "    if (!recomp_table_ready) recomp_init_dispatch_table();\n"
+          "    const uint32_t normalized = (addr & 0x1FFFFFFFu) | "
+          "0x80000000u;\n"
+          "    if (auto fn = recomp_lookup_overlay(rdram, normalized, true)) {\n"
+          "        ctx->nativeResumePc = normalized; fn(rdram, ctx); return;\n"
           "    }\n"
-          "    for (size_t i = low; i-- > 0;) {\n"
-          "        const PrivateRange& range = privateRanges[i];\n"
-          "        if (normalized < range.end) {\n"
-          "            if (!ps1::mips::interpretStaticPrivateCall("
-          "rdram, ctx, normalized, range.start, range.end)) std::abort();\n"
-          "            return true;\n"
-          "        }\n"
-          "        if (i == 0 || privatePrefixMaxEnd[i - 1] <= normalized) break;\n"
-          "    }\n";
+          "    auto it = recomp_resume_table.find(normalized);\n"
+          "    if (it == recomp_resume_table.end()) {\n"
+          "        fmt::print(stderr, \"[SaveState] FATAL: no native "
+          "continuation for 0x{:08X}\\n\", normalized);\n"
+          "        std::abort();\n"
+          "    }\n"
+          "    ctx->nativeResumePc = normalized;\n"
+          "    it->second(rdram, ctx);\n"
+          "}\n\n";
+
+      // Main dispatch function -- body lives in dispatch_emitter.cpp so the
+      // unmapped-target policy it encodes can be pinned by tests.
+      result_cpp += ps1recomp::emitDispatchBody();
     }
-    result_cpp += "    return false;\n}\n\n";
-
-    // Emit dispatch table
-    // This allows CALL_INDIRECT / JUMP_INDIRECT to resolve
-    // addresses to recompiled functions at runtime.
-    // Uses std::unordered_map for O(1) average-case lookup.
-    result_cpp += "\n// Dispatch Table\n";
-    result_cpp += "// Maps PS1 addresses to recompiled function pointers\n";
-    result_cpp += "// Populated once at startup, queried on every indirect call/jump\n\n";
-    result_cpp += "#include <unordered_map>\n";
-    result_cpp += "#include <cstdlib>\n"; // getenv, abort
-    result_cpp += "#include <cstring>\n"; // strcmp
-    result_cpp += "#include <cstdio>\n\n"; // fflush
-    result_cpp +=
-        "typedef void (*recomp_func_t)(uint8_t*, recomp_context*);\n\n";
-
-    result_cpp += "static recomp_func_t recomp_lookup_overlay(uint8_t* rdram, uint32_t addr, bool resume = false) {\n    const uint32_t normalized = (addr & 0x1fffffffu) | 0x80000000u;\n    if (resume) {\n";
-    result_cpp += overlayResumeBody;
-    result_cpp += "    } else {\n" + overlayLookupBody + "    }\n    return nullptr;\n}\n\n";
-
-    // Global dispatch table (unordered_map)
-    result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_func_table;\n";
-    result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_resume_table;\n";
-    result_cpp += "static std::unordered_map<uint32_t, recomp_func_t> recomp_entry_alias_table;\n";
-    result_cpp += "static bool recomp_table_ready = false;\n\n";
-
-    // Init function: populate the map once
-    result_cpp += "void recomp_init_dispatch_table() {\n";
-    result_cpp += fmt::format("    recomp_func_table.reserve({});\n",
-                              addr_to_name.size() + 16);
-    result_cpp += fmt::format("    recomp_resume_table.reserve({});\n",
-                              resume_to_name.size() + 16);
-    result_cpp += fmt::format("    recomp_entry_alias_table.reserve({});\n",
-                              entry_alias_to_name.size() + 16);
-    for (const auto &[addr, name] : addr_to_name) {
-      result_cpp += fmt::format("    recomp_func_table[0x{:08X}] = {};\n", addr, name);
-    }
-    for (const auto &[addr, name] : resume_to_name) {
-      result_cpp += fmt::format("    recomp_resume_table[0x{:08X}] = {};\n",
-                                addr, name);
-    }
-    for (const auto &[addr, name] : entry_alias_to_name) {
-      result_cpp += fmt::format(
-          "    recomp_entry_alias_table[0x{:08X}] = {};\n", addr, name);
-    }
-    result_cpp += "    recomp_table_ready = true;\n";
-    result_cpp += "}\n\n";
-
-    // Lookup function
-    result_cpp += "recomp_func_t recomp_lookup(uint32_t addr) {\n";
-    result_cpp += "    auto it = recomp_func_table.find(addr);\n";
-    result_cpp += "    return (it != recomp_func_table.end()) ? it->second : nullptr;\n";
-    result_cpp += "}\n\n";
-
-    result_cpp +=
-        "recomp_func_t recomp_lookup_entry_alias(uint32_t addr) {\n"
-        "    auto it = recomp_entry_alias_table.find(addr);\n"
-        "    return (it != recomp_entry_alias_table.end()) ? it->second : "
-        "nullptr;\n"
-        "}\n\n";
-
-    result_cpp +=
-        "void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, "
-        "uint32_t addr) {\n"
-        "    if (!recomp_table_ready) recomp_init_dispatch_table();\n"
-        "    const uint32_t normalized = (addr & 0x1FFFFFFFu) | "
-        "0x80000000u;\n"
-        "    if (auto fn = recomp_lookup_overlay(rdram, normalized, true)) {\n"
-        "        ctx->nativeResumePc = normalized; fn(rdram, ctx); return;\n"
-        "    }\n"
-        "    auto it = recomp_resume_table.find(normalized);\n"
-        "    if (it == recomp_resume_table.end()) {\n"
-        "        fmt::print(stderr, \"[SaveState] FATAL: no native "
-        "continuation for 0x{:08X}\\n\", normalized);\n"
-        "        std::abort();\n"
-        "    }\n"
-        "    ctx->nativeResumePc = normalized;\n"
-        "    it->second(rdram, ctx);\n"
-        "}\n\n";
-
-    // Main dispatch function -- body lives in dispatch_emitter.cpp so the
-    // unmapped-target policy it encodes can be pinned by tests.
-    result_cpp += ps1recomp::emitDispatchBody();
 
     const std::filesystem::path generatedOutput(output_path);
     if (translationUnits == 1) {

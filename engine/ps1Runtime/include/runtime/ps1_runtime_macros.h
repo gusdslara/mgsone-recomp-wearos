@@ -16,6 +16,7 @@
 #include <runtime/memory_access.h>
 #include <runtime/metrics.h>
 #include <runtime/mips_interpreter.h>
+#include <runtime/recomp_abi.h>
 
 // Lightweight declaration used only by a Crash-owned instruction override.
 // Keeping the full profile header out of this bridge means renderer/profile
@@ -894,3 +895,21 @@ inline const bool indirect_trace_requested = indirect_trace_enabled();
     return;                                                                    \
   } while (0)
 #define COP0_RFE(ctx) /* NOP for now */
+
+// Spellings shared with the C translation (recomp_abi.h). The emitter, config
+// instruction overrides and decomp bridges use only these, so one source text
+// is valid for both the C++ build and the C compiled on the device.
+namespace ps1::abi {
+[[noreturn]] void fatal(recomp_context *ctx, uint32_t code, uint32_t a,
+                        uint32_t b);
+uint32_t gameHook(recomp_context *ctx, uint32_t hook, uint32_t arg);
+} // namespace ps1::abi
+#define RECOMP_NATIVE_RESUME_PC(ctx) ((ctx)->nativeResumePc)
+#define RECOMP_NATIVE_ENTRY_PC(ctx) ((ctx)->nativeEntryPc)
+#define RECOMP_FATAL(ctx, code, a, b) ps1::abi::fatal((ctx), (code), (a), (b))
+#define RECOMP_BIOS_DRAIN(ctx, pc)                                             \
+  do {                                                                         \
+    if ((ctx)->bios)                                                           \
+      ps1::runtimeBiosDrainPendingCallbacks((ctx)->bios, (pc));                \
+  } while (0)
+#define RECOMP_GAME_HOOK(ctx, hook, arg) ps1::abi::gameHook((ctx), (hook), (arg))

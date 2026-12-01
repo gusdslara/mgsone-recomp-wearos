@@ -932,6 +932,10 @@ std::string InstructionEmitter::emitInstruction(const Instruction &inst,
       if (name_str.substr(0, 4) == "GTE_")
         name_str = name_str.substr(4);
 
+      if (m_language == OutputLanguage::C) {
+        return pcPrefix + fmt::format("GTE_COMMAND(ctx, 0x{:08X}u); // {}",
+                                      inst.raw, name_str);
+      }
       if (inst.id == InstrId::GTE_MVMVA) {
         uint8_t mx = (inst.raw >> 17) & 3;
         uint8_t mv = (inst.raw >> 15) & 3;
@@ -966,8 +970,8 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   result +=
       fmt::format("    PS1_FUNCTION_TRACE_HOOK(ctx, 0x{:08X}u);\n",
                   func.entryAddress == 0 ? func.address : func.entryAddress);
-  result += "    const bool _native_resume_root = "
-            "ctx->nativeResumePc != 0;\n";
+  result += "    const int _native_resume_root = "
+            "RECOMP_NATIVE_RESUME_PC(ctx) != 0;\n";
 
   uint32_t pc = func.address;
   size_t numInstr = func.instructions.size();
@@ -1036,8 +1040,29 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
     // This guard is intentionally transitive: an ordinary descendant may
     // contain a legitimate polling loop, but callbacks are still unsafe if
     // an assembly ancestor lent it a non-stack $sp value.
-    result += "    recomp_callback_drain_guard "
-              "_callback_drain_guard(ctx);\n";
+    if (m_language == OutputLanguage::C) {
+      // C has no destructor: the public symbol brackets the body, which
+      // continues as a second function, so every return path (including
+      // JUMP_INDIRECT's) leaves the block. Exceptions raised by runtime
+      // services are caught by ps1::abi::invoke, which restores the depth it
+      // saw on entry, as the C++ destructors between it and the throw would.
+      const std::string body = func.name + "__drain_blocked";
+      result += fmt::format(
+          "    {{\n"
+          "      void {0}(uint8_t* rdram, recomp_context* ctx, "
+          "int _native_resume_root);\n"
+          "      RECOMP_DRAIN_BLOCK_ENTER(ctx);\n"
+          "      {0}(rdram, ctx, _native_resume_root);\n"
+          "      RECOMP_DRAIN_BLOCK_LEAVE(ctx);\n"
+          "    }}\n"
+          "}}\n"
+          "void {0}(uint8_t* rdram, recomp_context* ctx, "
+          "int _native_resume_root) {{\n",
+          body);
+    } else {
+      result += "    recomp_callback_drain_guard "
+                "_callback_drain_guard(ctx);\n";
+    }
   }
 
   // A backward branch is not necessarily a busy-wait. Games also use them
@@ -1215,21 +1240,21 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   }
 
   if (!entryAliases.empty()) {
-    result += "    if (ctx->nativeEntryPc != 0) {\n"
+    result += "    if (RECOMP_NATIVE_ENTRY_PC(ctx) != 0) {\n"
               "      const uint32_t _native_entry_pc = "
-              "ctx->nativeEntryPc;\n"
-              "      ctx->nativeEntryPc = 0;\n"
+              "RECOMP_NATIVE_ENTRY_PC(ctx);\n"
+              "      RECOMP_NATIVE_ENTRY_PC(ctx) = 0;\n"
               "      switch (_native_entry_pc) {\n";
     for (uint32_t target : entryAliases) {
       result += fmt::format("      case 0x{:08X}u: goto {};\n", target,
                             label(target));
     }
-    result += "      default:\n"
-              "        fmt::print(stderr, \"[Dispatch] invalid native "
-              "entry PC 0x{:08X}\\n\", _native_entry_pc);\n"
-              "        std::abort();\n"
-              "      }\n"
-              "    }\n";
+    result += fmt::format("      default:\n"
+                          "        RECOMP_FATAL(ctx, RECOMP_FATAL_BAD_ENTRY_PC, "
+                          "0x{:08X}u, _native_entry_pc);\n"
+                          "      }}\n"
+                          "    }}\n",
+                          callableEntry);
   }
 
   std::set<uint32_t> resumeTargets;
@@ -1246,19 +1271,19 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
   if (!resumeTargets.empty()) {
     result += "    if (_native_resume_root) {\n"
               "      const uint32_t _native_resume_pc = "
-              "ctx->nativeResumePc;\n"
-              "      ctx->nativeResumePc = 0;\n"
+              "RECOMP_NATIVE_RESUME_PC(ctx);\n"
+              "      RECOMP_NATIVE_RESUME_PC(ctx) = 0;\n"
               "      switch (_native_resume_pc) {\n";
     for (uint32_t target : resumeTargets) {
       result += fmt::format("      case 0x{:08X}u: goto {};\n", target,
                             label(target));
     }
-    result += "      default:\n"
-              "        fmt::print(stderr, \"[SaveState] invalid native "
-              "resume PC 0x{:08X}\\n\", _native_resume_pc);\n"
-              "        std::abort();\n"
-              "      }\n"
-              "    }\n";
+    result += fmt::format("      default:\n"
+                          "        RECOMP_FATAL(ctx, RECOMP_FATAL_BAD_RESUME_PC, "
+                          "0x{:08X}u, _native_resume_pc);\n"
+                          "      }}\n"
+                          "    }}\n",
+                          callableEntry);
   }
 
   if (callableEntry != func.address && callableEntry >= func.address) {
@@ -1461,7 +1486,7 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
         sw += fmt::format("{{ // local indirect dispatch ({} targets)\n",
                           indirectTargets.size());
         sw += fmt::format(
-            "    uint32_t _sw_target = static_cast<uint32_t>({});\n",
+            "    uint32_t _sw_target = (uint32_t)({});\n",
             reg(inst.rs));
         for (uint32_t target : indirectTargets) {
           sw += fmt::format("    if (_sw_target == 0x{:08X}u) goto {};\n",
@@ -1535,8 +1560,8 @@ std::string InstructionEmitter::emitFunction(const RecompFunction &func) const {
           loopTraceCode =
               fmt::format("    PS1_LOOP_TRACE_HOOK(ctx, 0x{:08X}u);\n", addr);
           if (!spUsedAsGeneralPurpose && isReadOnlyPollingLoop(i, inst)) {
-            yieldCode = fmt::format("    if (ctx->bios) "
-                        "ps1::runtimeBiosDrainPendingCallbacks(ctx->bios, 0x{:08X}u);\n", addr);
+            yieldCode = fmt::format(
+                "    RECOMP_BIOS_DRAIN(ctx, 0x{:08X}u);\n", addr);
           }
         }
       }

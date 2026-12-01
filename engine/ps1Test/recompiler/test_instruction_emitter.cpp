@@ -943,7 +943,7 @@ TEST(InstructionEmitter, BackwardBranchYieldsWithConventionalStackPointer) {
   f.isLabelTarget.assign(f.instructions.size(), false);
 
   const std::string out = makeEmitter().emitFunction(f);
-  EXPECT_NE(out.find("runtimeBiosDrainPendingCallbacks"), std::string::npos);
+  EXPECT_NE(out.find("RECOMP_BIOS_DRAIN"), std::string::npos);
 }
 
 TEST(InstructionEmitter, GeneralPurposeStackPointerSuppressesLoopYield) {
@@ -962,8 +962,26 @@ TEST(InstructionEmitter, GeneralPurposeStackPointerSuppressesLoopYield) {
   f.isLabelTarget.assign(f.instructions.size(), false);
 
   const std::string out = makeEmitter().emitFunction(f);
-  EXPECT_EQ(out.find("runtimeBiosDrainPendingCallbacks"), std::string::npos);
+  EXPECT_EQ(out.find("RECOMP_BIOS_DRAIN"), std::string::npos);
   EXPECT_NE(out.find("recomp_callback_drain_guard"), std::string::npos);
+
+  // C: the public symbol brackets a body function instead of an RAII guard.
+  InstructionEmitter c = makeEmitter();
+  c.setOutputLanguage(OutputLanguage::C);
+  const std::string cOut = c.emitFunction(f);
+  EXPECT_EQ(cOut.find("recomp_callback_drain_guard"), std::string::npos);
+  const size_t enter = cOut.find("RECOMP_DRAIN_BLOCK_ENTER(ctx);");
+  const size_t call = cOut.find(
+      "list_cursor_in_sp__drain_blocked(rdram, ctx, _native_resume_root);");
+  const size_t leave = cOut.find("RECOMP_DRAIN_BLOCK_LEAVE(ctx);");
+  const size_t body = cOut.find(
+      "\nvoid list_cursor_in_sp__drain_blocked(uint8_t* rdram, "
+      "recomp_context* ctx, int _native_resume_root) {");
+  ASSERT_NE(body, std::string::npos) << cOut;
+  EXPECT_LT(cOut.find("_native_resume_root = "), enter);
+  EXPECT_LT(enter, call);
+  EXPECT_LT(call, leave);
+  EXPECT_LT(leave, body);
 }
 
 TEST(InstructionEmitter, StatefulStoreLoopSuppressesCallbackYield) {
@@ -981,7 +999,7 @@ TEST(InstructionEmitter, StatefulStoreLoopSuppressesCallbackYield) {
   f.isLabelTarget.assign(f.instructions.size(), false);
 
   const std::string out = makeEmitter().emitFunction(f);
-  EXPECT_EQ(out.find("runtimeBiosDrainPendingCallbacks"), std::string::npos);
+  EXPECT_EQ(out.find("RECOMP_BIOS_DRAIN"), std::string::npos);
 }
 
 TEST(InstructionEmitter, LoopContainingCallSuppressesCallbackYield) {
@@ -1001,7 +1019,7 @@ TEST(InstructionEmitter, LoopContainingCallSuppressesCallbackYield) {
   f.isLabelTarget.assign(f.instructions.size(), false);
 
   const std::string out = makeEmitter().emitFunction(f);
-  EXPECT_EQ(out.find("runtimeBiosDrainPendingCallbacks"), std::string::npos);
+  EXPECT_EQ(out.find("RECOMP_BIOS_DRAIN"), std::string::npos);
 }
 
 TEST(InstructionEmitter, ReadOnlyCountedScanSuppressesCallbackYield) {
@@ -1023,7 +1041,7 @@ TEST(InstructionEmitter, ReadOnlyCountedScanSuppressesCallbackYield) {
   f.isLabelTarget.assign(f.instructions.size(), false);
 
   const std::string out = makeEmitter().emitFunction(f);
-  EXPECT_EQ(out.find("runtimeBiosDrainPendingCallbacks"), std::string::npos);
+  EXPECT_EQ(out.find("RECOMP_BIOS_DRAIN"), std::string::npos);
 }
 
 TEST(InstructionEmitter, RootEntryStackInitializationDoesNotBlockDescendants) {
@@ -1193,8 +1211,8 @@ TEST(InstructionEmitter, NativeEntryAliasSelectsInternalLabelAndClearsToken) {
 
   const std::string code = makeEmitter().emitFunction(f);
   const size_t tokenRead =
-      code.find("const uint32_t _native_entry_pc = ctx->nativeEntryPc;");
-  const size_t tokenClear = code.find("ctx->nativeEntryPc = 0;", tokenRead);
+      code.find("const uint32_t _native_entry_pc = RECOMP_NATIVE_ENTRY_PC(ctx);");
+  const size_t tokenClear = code.find("RECOMP_NATIVE_ENTRY_PC(ctx) = 0;", tokenRead);
   const size_t aliasSwitch =
       code.find("case 0x80010004u: goto L_80010004;", tokenClear);
   const size_t prologue = code.find("pgxp_addiu(ctx, 29, 29, -16)");
@@ -1236,6 +1254,72 @@ TEST(InstructionEmitter, RegisterOnlyIdleLoopYieldsForOtherGuestThreads) {
   };
   f.size = static_cast<uint32_t>(f.instructions.size() * 4);
   f.isLabelTarget.assign(f.instructions.size(), false);
-  EXPECT_NE(makeEmitter().emitFunction(f).find("runtimeBiosDrainPendingCallbacks"),
+  EXPECT_NE(makeEmitter().emitFunction(f).find("RECOMP_BIOS_DRAIN"),
             std::string::npos);
+}
+
+// C output (compiled on the player's device against recomp_abi.h)
+
+TEST(InstructionEmitter, COutputPassesRawGteCommandWord) {
+  InstructionEmitter emitter = makeEmitter();
+  emitter.setOutputLanguage(OutputLanguage::C);
+  // MVMVA sf=1 mx=1 mv=2 tv=0: the runtime decodes the operand fields.
+  const uint32_t raw = 0x4A000012u | (1u << 19) | (1u << 17) | (2u << 15);
+  const std::string code =
+      emitter.emitInstruction(MipsDecoder::decode(raw), 0x80010000u);
+  EXPECT_NE(code.find("GTE_COMMAND(ctx, 0x4A0B0012u);"), std::string::npos)
+      << code;
+  EXPECT_EQ(code.find("ps1::"), std::string::npos) << code;
+
+  emitter.setOutputLanguage(OutputLanguage::Cpp);
+  const std::string cpp =
+      emitter.emitInstruction(MipsDecoder::decode(raw), 0x80010000u);
+  EXPECT_NE(cpp.find("ps1::GTE::MVMVA(ctx, 1, 2, 0, true, false);"),
+            std::string::npos)
+      << cpp;
+}
+
+TEST(InstructionEmitter, FunctionBodiesUseOnlyLanguageNeutralSpellings) {
+  // Entry alias, savestate continuation, local indirect dispatch and a
+  // polling loop: every construct that used to emit C++-only code.
+  RecompFunction f;
+  f.name = "neutral_body";
+  f.address = 0x80010000u;
+  f.instructions = {
+      encI(0x23, 4, 2, 0),        // LW $v0, 0($a0)        <- polling loop
+      encI(0x05, 2, 0, 0xFFFE),   // BNE $v0, $zero, -2 (back to LW)
+      0x00000000u,                // NOP
+      encJ(0x03, 0x80030000 >> 2), // JAL RenderFrame
+      0x00000000u,                // NOP
+      encR(0, 8, 0, 0, 0, 0x08),  // JR $t0
+      0x00000000u,                // NOP
+      0x24020001u,                // local label / entry alias
+      encR(0, 31, 0, 0, 0, 0x08), // JR $ra
+      0x00000000u,                // NOP
+  };
+  f.size = static_cast<uint32_t>(f.instructions.size() * 4);
+  f.isLabelTarget.assign(f.instructions.size(), false);
+  f.isLabelTarget[7] = true;
+  f.resumeTargets = {0x80010014u};
+  f.entryAliases = {0x8001001Cu};
+
+  InstructionEmitter emitter = makeEmitter();
+  for (OutputLanguage language : {OutputLanguage::Cpp, OutputLanguage::C}) {
+    emitter.setOutputLanguage(language);
+    const std::string code = emitter.emitFunction(f);
+    for (const char *cxx : {"ps1::", "std::", "fmt::", "static_cast",
+                            "nullptr", "->nativeResumePc", "->nativeEntryPc",
+                            "->bios", "const bool"})
+      EXPECT_EQ(code.find(cxx), std::string::npos) << cxx << "\n" << code;
+    EXPECT_NE(code.find("RECOMP_FATAL(ctx, RECOMP_FATAL_BAD_RESUME_PC, "
+                        "0x80010000u, _native_resume_pc);"),
+              std::string::npos)
+        << code;
+    EXPECT_NE(code.find("RECOMP_FATAL(ctx, RECOMP_FATAL_BAD_ENTRY_PC, "
+                        "0x80010000u, _native_entry_pc);"),
+              std::string::npos)
+        << code;
+    EXPECT_NE(code.find("RECOMP_NATIVE_RESUME_PC(ctx) = 0;"),
+              std::string::npos);
+  }
 }

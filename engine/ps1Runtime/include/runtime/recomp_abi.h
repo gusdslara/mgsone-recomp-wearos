@@ -100,6 +100,7 @@ typedef void (*recomp_abi_fn)(uint8_t *rdram, recomp_abi_ctx *ctx);
 #define RECOMP_FATAL_BAD_RESUME_PC 1u   /* a = function, b = resume pc */
 #define RECOMP_FATAL_UNREACHABLE 2u     /* a = guest pc */
 #define RECOMP_FATAL_PRIVATE_CALL 3u    /* a = target, b = range start */
+#define RECOMP_FATAL_BAD_ENTRY_PC 4u    /* a = function, b = entry pc */
 
 /* Game hooks: hand-written (decomp) code the translation calls at fixed
  * guest addresses. Ids are stable; unknown ids return 0 in the runtime. */
@@ -113,7 +114,8 @@ typedef void (*recomp_abi_fn)(uint8_t *rdram, recomp_abi_ctx *ctx);
 #define RECOMP_HOOK_MGS_MESH_DIVIDE_GRID 8u
 #define RECOMP_HOOK_MGS_MESH_DIVIDE_PACKET 9u
 #define RECOMP_HOOK_MGS_RELEASE_FAST_PCX_SCRATCH 10u
-#define RECOMP_HOOK_COUNT 11u
+#define RECOMP_HOOK_MGS_TRY_DISC_CHANGE 11u    /* arg = pc; ret != 0: handled */
+#define RECOMP_HOOK_COUNT 12u
 
 /* ---------------------------------------------------------------------------
  * Runtime services, in a single table owned by the runtime.
@@ -297,6 +299,19 @@ extern const recomp_rt_api *recomp_rt;
 #define COP0_RFE(ctx) /* NOP, as in the C++ translation */
 #define RECOMP_FATAL(ctx, code, a, b) recomp_rt->fatal((ctx), (code), (a), (b))
 
+/* Spelled the same in the C++ translation (ps1_runtime_macros.h), so config
+ * instruction overrides and decomp bridges are written once for both. */
+#define RECOMP_BIOS_DRAIN(ctx, pc) recomp_rt->bios_drain_callbacks((ctx), (pc))
+#define RECOMP_GAME_HOOK(ctx, hook, arg)                                       \
+  recomp_rt->game_hook((ctx), (hook), (arg))
+
+/* Names the emitter uses for runtime entry points. */
+#define recomp_dispatch(rdram, ctx, addr)                                      \
+  recomp_rt->dispatch((rdram), (ctx), (addr))
+#define recomp_resume_dispatch(rdram, ctx, addr)                               \
+  recomp_rt->resume_dispatch((rdram), (ctx), (addr))
+#define psyq_dispatch(name, ctx) recomp_rt->psyq_call((ctx), (name))
+
 #define PS1_PC_TRACE_HOOK(ctx, addr)                                           \
   do {                                                                         \
     if (*recomp_rt->trace_flags & RECOMP_TRACE_PC)                             \
@@ -311,6 +326,12 @@ extern const recomp_rt_api *recomp_rt;
   do {                                                                         \
     if (*recomp_rt->trace_flags & RECOMP_TRACE_LOOP)                           \
       recomp_rt->trace_loop((ctx), (uint32_t)(addr));                          \
+  } while (0)
+
+#define PS1_INDIRECT_TRACE_HOOK(ctx, addr)                                     \
+  do {                                                                         \
+    if (*recomp_rt->trace_flags & RECOMP_TRACE_INDIRECT)                       \
+      recomp_rt->trace_indirect((ctx), (uint32_t)(addr));                      \
   } while (0)
 
 #define CALL_INDIRECT(ctx, addr)                                               \

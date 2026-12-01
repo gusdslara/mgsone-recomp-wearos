@@ -15,6 +15,7 @@
 
 #include <runtime/bios_access.h>
 #include <runtime/games/mgs_decomp.h>
+#include <runtime/games/mgs_disc.h>
 #include <runtime/games/mgs_profile.h>
 #include <runtime/games/mgs_scene.h>
 #include <runtime/gte.h>
@@ -195,29 +196,7 @@ void rtDrain(recomp_abi_ctx *ctx, uint32_t resumePc) {
   });
 }
 uint32_t rtHook(recomp_abi_ctx *ctx, uint32_t hook, uint32_t arg) {
-  return guarded([&]() -> uint32_t {
-    recomp_context *c = C(ctx);
-    switch (hook) {
-    case RECOMP_HOOK_MGS_TRY_DECOMPILED: return mgsTryDecompiled(c, arg);
-    case RECOMP_HOOK_MGS_TRY_FAST_STAGE_SYNC: return mgsTryFastStageSync(c);
-    case RECOMP_HOOK_MGS_ADJUST_PROJECTION: mgsAdjustProjection(c); return 0;
-    case RECOMP_HOOK_MGS_BEFORE_ACT_CONTROL:
-#if !defined(_WIN32)
-      if (&mgsBeforeActControl != nullptr)
-        mgsBeforeActControl(c);
-#endif
-      return 0;
-    case RECOMP_HOOK_MGS_BEFORE_CHANNEL_UNIT: mgsBeforeChannelUnit(c); return 0;
-    case RECOMP_HOOK_MGS_BEGIN_MESH_DIVIDE: mgsBeginMeshDivide(c); return 0;
-    case RECOMP_HOOK_MGS_MESH_DIVIDE_COPY: mgsMeshDivideCopy(c); return 0;
-    case RECOMP_HOOK_MGS_MESH_DIVIDE_GRID: mgsMeshDivideGrid(c); return 0;
-    case RECOMP_HOOK_MGS_MESH_DIVIDE_PACKET: mgsMeshDividePacket(c); return 0;
-    case RECOMP_HOOK_MGS_RELEASE_FAST_PCX_SCRATCH:
-      mgsReleaseFastPcxScratch(c);
-      return 0;
-    default: return 0;
-    }
-  });
+  return guarded([&]() -> uint32_t { return gameHook(C(ctx), hook, arg); });
 }
 
 void rtTracePc(recomp_abi_ctx *ctx, uint32_t pc) {
@@ -246,30 +225,8 @@ void rtTraceIndirect(recomp_abi_ctx *ctx, uint32_t target) {
 void rtTraceIndirectReturn(recomp_abi_ctx *ctx, uint32_t ra, uint32_t target) {
   guarded([&] { PS1_INDIRECT_TRACE_RETURN_HOOK(C(ctx), ra, target); });
 }
-[[noreturn]] void rtFatalImpl(recomp_abi_ctx *ctx, uint32_t code, uint32_t a,
-                              uint32_t b) {
-  switch (code) {
-  case RECOMP_FATAL_BAD_RESUME_PC:
-    std::fprintf(stderr,
-                 "[SaveState] invalid native resume PC 0x%08X in 0x%08X\n", b,
-                 a);
-    break;
-  case RECOMP_FATAL_PRIVATE_CALL:
-    std::fprintf(stderr,
-                 "[DISPATCH] FATAL: private call 0x%08X in island 0x%08X "
-                 "failed\n",
-                 a, b);
-    break;
-  default:
-    std::fprintf(stderr, "[RECOMP] FATAL %u: 0x%08X 0x%08X (ra=0x%08X)\n",
-                 code, a, b, ctx ? ctx->r[31] : 0u);
-    break;
-  }
-  std::fflush(stderr);
-  std::abort();
-}
 void rtFatal(recomp_abi_ctx *ctx, uint32_t code, uint32_t a, uint32_t b) {
-  rtFatalImpl(ctx, code, a, b);
+  fatal(ctx ? C(ctx) : nullptr, code, a, b);
 }
 void rtLog(const char *message) {
   std::fputs(message ? message : "(null)", stderr);
@@ -353,6 +310,57 @@ recomp_rt_api buildApi() {
 }
 
 } // namespace
+
+void fatal(recomp_context *ctx, uint32_t code, uint32_t a, uint32_t b) {
+  switch (code) {
+  case RECOMP_FATAL_BAD_RESUME_PC:
+    std::fprintf(stderr,
+                 "[SaveState] invalid native resume PC 0x%08X in 0x%08X\n", b,
+                 a);
+    break;
+  case RECOMP_FATAL_BAD_ENTRY_PC:
+    std::fprintf(stderr,
+                 "[Dispatch] invalid native entry PC 0x%08X in 0x%08X\n", b,
+                 a);
+    break;
+  case RECOMP_FATAL_PRIVATE_CALL:
+    std::fprintf(stderr,
+                 "[DISPATCH] FATAL: private call 0x%08X in island 0x%08X "
+                 "failed\n",
+                 a, b);
+    break;
+  default:
+    std::fprintf(stderr, "[RECOMP] FATAL %u: 0x%08X 0x%08X (ra=0x%08X)\n",
+                 code, a, b, ctx ? ctx->r[31] : 0u);
+    break;
+  }
+  std::fflush(stderr);
+  std::abort();
+}
+
+uint32_t gameHook(recomp_context *c, uint32_t hook, uint32_t arg) {
+  switch (hook) {
+  case RECOMP_HOOK_MGS_TRY_DECOMPILED: return mgsTryDecompiled(c, arg);
+  case RECOMP_HOOK_MGS_TRY_FAST_STAGE_SYNC: return mgsTryFastStageSync(c);
+  case RECOMP_HOOK_MGS_ADJUST_PROJECTION: mgsAdjustProjection(c); return 0;
+  case RECOMP_HOOK_MGS_BEFORE_ACT_CONTROL:
+#if !defined(_WIN32)
+    if (&mgsBeforeActControl != nullptr)
+      mgsBeforeActControl(c);
+#endif
+    return 0;
+  case RECOMP_HOOK_MGS_BEFORE_CHANNEL_UNIT: mgsBeforeChannelUnit(c); return 0;
+  case RECOMP_HOOK_MGS_BEGIN_MESH_DIVIDE: mgsBeginMeshDivide(c); return 0;
+  case RECOMP_HOOK_MGS_MESH_DIVIDE_COPY: mgsMeshDivideCopy(c); return 0;
+  case RECOMP_HOOK_MGS_MESH_DIVIDE_GRID: mgsMeshDivideGrid(c); return 0;
+  case RECOMP_HOOK_MGS_MESH_DIVIDE_PACKET: mgsMeshDividePacket(c); return 0;
+  case RECOMP_HOOK_MGS_RELEASE_FAST_PCX_SCRATCH:
+    mgsReleaseFastPcxScratch(c);
+    return 0;
+  case RECOMP_HOOK_MGS_TRY_DISC_CHANGE: return mgsTryDiscChange(c, arg);
+  default: return 0;
+  }
+}
 
 const recomp_rt_api &runtimeApi() {
   static const recomp_rt_api api = buildApi();

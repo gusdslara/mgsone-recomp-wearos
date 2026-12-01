@@ -74,6 +74,13 @@ struct RecompFunction {
   std::vector<uint32_t> entryAliases;
 };
 
+/// Language of the emitted translation. Function bodies are the same text in
+/// both (they only use the macros shared by ps1_runtime_macros.h and
+/// recomp_abi.h); GTE commands differ. C++ calls the GTE operation directly so
+/// the host compiler can inline it; C, compiled on the device against the
+/// runtime service table, passes the raw command word.
+enum class OutputLanguage { Cpp, C };
+
 // Function call resolver
 
 /// Callback to resolve a JAL target address to a function name. Returning an
@@ -97,6 +104,9 @@ public:
   void setInstructionOverrides(std::map<uint32_t, std::string> overrides) {
     m_instructionOverrides = std::move(overrides);
   }
+
+  void setOutputLanguage(OutputLanguage language) { m_language = language; }
+  OutputLanguage outputLanguage() const { return m_language; }
 
   /// Emit a single instruction as C++ code
   /// @param inst  Decoded instruction
@@ -139,6 +149,7 @@ public:
 private:
   FuncResolver m_resolver;
   std::map<uint32_t, std::string> m_instructionOverrides;
+  OutputLanguage m_language = OutputLanguage::Cpp;
 
   std::string defaultFuncName(uint32_t addr) const;
 };

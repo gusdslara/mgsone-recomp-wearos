@@ -40,9 +40,9 @@ class DecompBridgeTests(unittest.TestCase):
             source = self.fixture(root)
             self.assertEqual(bridges.install(root, exe), 1)
             installed = source.read_text()
-            self.assertEqual(installed.count('if (mgsTryDecompiled('), 4)
-            self.assertEqual(installed.count('if (mgsTryFastStageSync('), 1)
-            self.assertEqual(installed.count('mgsReleaseFastPcxScratch(ctx);'), 1)
+            self.assertEqual(installed.count('if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_DECOMPILED,'), 4)
+            self.assertEqual(installed.count('if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_FAST_STAGE_SYNC,'), 1)
+            self.assertEqual(installed.count('RECOMP_HOOK_MGS_RELEASE_FAST_PCX_SCRATCH'), 1)
             self.assertEqual(bridges.install(root, exe), 0)
             self.assertEqual(source.read_text(), installed)
             source.write_text(installed.replace('0x8001E378u);', '0x8001E370u);', 1))
@@ -100,7 +100,7 @@ class DecompBridgeTests(unittest.TestCase):
                 bridges.install(root, exe, wrong)
             self.assertEqual(source.read_text(), text)
             self.assertEqual(bridges.install(root, exe, overlay), 1)
-            self.assertEqual(source.read_text().count('if (mgsTryDiscChange('), len(bridges.DISC_ENTRIES))
+            self.assertEqual(source.read_text().count('if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_DISC_CHANGE,'), len(bridges.DISC_ENTRIES))
             self.assertEqual(bridges.install(root, exe, overlay), 0)
 
 

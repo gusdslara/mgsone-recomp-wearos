@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+ABI_INCLUDE = ROOT / 'engine/ps1Runtime/include'
 RECOMP = ROOT / 'build/ps1Recomp/ps1Recomp'
 
 
@@ -52,6 +53,8 @@ identity_size = 4
 #include <cassert>
 #define PS1_FUNCTION_TRACE_HOOK(...)
 #define PS1_PC_TRACE_HOOK(...)
+#define RECOMP_NATIVE_RESUME_PC(ctx) ((ctx)->nativeResumePc)
+#define RECOMP_FATAL(...) abort()
 namespace fmt { template<class... T> void print(T...) {} }
 struct recomp_context { uint32_t r2=0,r4=0,r29=0x801ffff0,r31=0xdeadbeef,nativeResumePc=0; };
 void pgxp_addiu(recomp_context* c,int d,int s,int n) {
@@ -141,6 +144,8 @@ int main() {
 #include <cassert>
 #define PS1_FUNCTION_TRACE_HOOK(...)
 #define PS1_PC_TRACE_HOOK(...)
+#define RECOMP_NATIVE_RESUME_PC(ctx) ((ctx)->nativeResumePc)
+#define RECOMP_FATAL(...) abort()
 namespace fmt { template<class... T> void print(T...) {} }
 struct recomp_context { uint32_t r2=0,r4=0,r31=0,nativeResumePc=0; };
 int resumed=0;
@@ -340,8 +345,99 @@ size = 20
                                  cwd=path, capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
             code = (path / 'out.cpp').read_text()
-            boundary = code.index('runtimeBiosDrainPendingCallbacks(ctx->bios, 0x80010004u)')
+            boundary = code.index('RECOMP_BIOS_DRAIN(ctx, 0x80010004u)')
             self.assertLess(boundary, code.index('uint32_t _ds_r2'))
             self.assertLess(boundary, code.index('pgxp_addiu(ctx, 2, 2, -1)'))
             self.assertIn('case 0x80010004u: goto L_80010004;', code)
             self.assertIn('recomp_resume_table[0x80010004]', code)
+
+    def test_c_translation_is_freestanding_c11_with_module_tables(self):
+        """--lang=c output builds as strict C11 (TinyCC dialect) against recomp_abi.h alone and
+        exports sorted tables, overlay identity lookup and the entry point."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory)
+            exe = bytearray(4096)
+            exe[:8] = b'PS-X EXE'
+            struct.pack_into('<I', exe, 0x10, 0x80010000)
+            struct.pack_into('<II', exe, 0x18, 0x80010000, 2048)
+            # main: addiu v0, zero, 7; jr ra; nop
+            struct.pack_into('<3I', exe, 2048, 0x24020007, 0x03e00008, 0)
+            (path / 'main.exe').write_bytes(exe)
+            callback = struct.pack('<7I', 0x03e00008, 0, 0, 0, 0x2402002a, 0x03e00008, 0)
+            (path / 'callback.bin').write_bytes(callback)
+            (path / 'test.toml').write_text(f'''[binary]
+path = "main.exe"
+entry_point = "0x80010000"
+[[functions]]
+name = "main"
+address = "0x80010000"
+size = 12
+[[overlays]]
+name = "callback"
+ram_base = {0x80100000}
+size = 28
+binary_path = "callback.bin"
+functions = [{0x80100000}]
+additional_functions = [{0x80100010}]
+identity_size = 8
+[instruction_overrides]
+"0x80010000" = "RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_ADJUST_PROJECTION, 0x80010000u); pgxp_addiu(ctx, 2, 0, 7);"
+''')
+            run = subprocess.run([str(RECOMP), str(path / 'test.toml'), str(path / 'out.c')],
+                                 cwd=path, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            generated = (path / 'out.c').read_text()
+            for cxx in ('ps1::', 'std::', 'fmt::', 'nullptr', 'static_cast', '#include <c'):
+                self.assertNotIn(cxx, generated)
+            (path / 'harness.c').write_text(r'''
+#include <assert.h>
+#include <stddef.h>
+#include <string.h>
+#include <runtime/recomp_abi.h>
+const recomp_abi_module *recomp_module_init(const recomp_rt_api *rt);
+static uint32_t trace_flags; static uint8_t pgxp_enabled; static int hooks;
+static uint8_t ram[0x200000];
+static void addiu(recomp_abi_ctx *c, uint32_t d, uint32_t s, int32_t imm) {
+  c->r[d] = c->r[s] + (uint32_t)imm;
+}
+static uint32_t hook(recomp_abi_ctx *c, uint32_t id, uint32_t arg) {
+  (void)c; assert(id == RECOMP_HOOK_MGS_ADJUST_PROJECTION && arg == 0x80010000u);
+  ++hooks; return 0;
+}
+struct host_ctx { recomp_abi_ctx abi; uint32_t resume, entry, drain; };
+int main(void) {
+  recomp_rt_api rt; struct host_ctx h; const recomp_abi_module *m;
+  memset(&rt, 0, sizeof rt); memset(&h, 0, sizeof h);
+  rt.abi_version = RECOMP_ABI_VERSION; rt.struct_size = sizeof rt;
+  rt.off_native_resume_pc = offsetof(struct host_ctx, resume);
+  rt.off_native_entry_pc = offsetof(struct host_ctx, entry);
+  rt.off_callback_drain_depth = offsetof(struct host_ctx, drain);
+  rt.trace_flags = &trace_flags; rt.pgxp_tracking_enabled = &pgxp_enabled;
+  rt.pgxp_addiu = addiu; rt.game_hook = hook;
+  m = recomp_module_init(&rt);
+  assert(m && m->abi_version == RECOMP_ABI_VERSION);
+  assert(m->function_count == 1 && m->functions[0].addr == 0x80010000u);
+  assert(m->start == m->functions[0].fn);
+  m->start(ram, &h.abi);
+  assert(h.abi.r2 == 7 && hooks == 1);
+  /* Overlay bytes not loaded: no owner. Loaded: both entries resolve. */
+  assert(m->lookup_overlay(ram, 0x80100010u, 0) == 0);
+  memcpy(ram + 0x100000, CALLBACK_BYTES, 28);
+  assert(m->lookup_overlay(ram, 0x80100000u, 0) != 0);
+  m->lookup_overlay(ram, 0xA0100010u, 0)(ram, &h.abi); /* KSEG1 mirror */
+  assert(h.abi.r2 == 42);
+  rt.abi_version = RECOMP_ABI_VERSION + 1;
+  assert(recomp_module_init(&rt) == 0);
+  return 0;
+}
+'''.replace('CALLBACK_BYTES', '"' + ''.join(f'\\x{b:02x}' for b in callback) + '"'))
+            built = subprocess.run(['cc', '-std=c11', '-pedantic-errors', '-Wall',
+                                    '-Wno-unused-label', '-Wno-unused-variable',
+                                    '-Werror=implicit-function-declaration',
+                                    '-DRECOMP_ABI_FREESTANDING=1',
+                                    '-I', str(ABI_INCLUDE), str(path / 'out.c'),
+                                    str(path / 'harness.c'), '-o', str(path / 'exercise')],
+                                   capture_output=True, text=True)
+            self.assertEqual(built.returncode, 0, built.stderr)
+            subprocess.run([str(path / 'exercise')], check=True)
+
