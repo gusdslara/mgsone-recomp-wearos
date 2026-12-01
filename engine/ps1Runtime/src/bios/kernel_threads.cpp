@@ -1,6 +1,7 @@
 #include "runtime/bios/kernel_threads.h"
 #include "runtime/memory.h"
 #include "runtime/metrics.h"
+#include "runtime/recomp_abi_bridge.h"
 #include <array>
 #include <exception>
 #include <stdexcept>
@@ -308,14 +309,20 @@ struct KernelThreads::Impl {
     metrics::count("bios.thread_switch");
     metrics::trace("bios.thread_switch",
                    {{"from", previous->tcb}, {"to", address}, {"pc", ctx.pc}});
+    // Each fiber has its own native stack and so its own chain of C-translation
+    // boundaries (ps1::abi::invoke); never let one fiber jump into another's.
+    void *const abiFrames = abi::detachFrames();
 #if defined(PS1_ANDROID_FIBERS)
     android_fiber_swap(&previous->host, &target.host);
 #elif defined(__unix__) || defined(__APPLE__)
-    if (swapcontext(&previous->host, &target.host) != 0)
+    if (swapcontext(&previous->host, &target.host) != 0) {
+      abi::restoreFrames(abiFrames);
       throw std::runtime_error("swapcontext failed");
+    }
 #elif defined(_WIN32)
     SwitchToFiber(target.host);
 #endif
+    abi::restoreFrames(abiFrames);
     if (failure)
       std::rethrow_exception(failure);
   }

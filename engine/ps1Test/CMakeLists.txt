@@ -158,6 +158,8 @@ add_executable(ps1Runtime_tests
     runtime/test_metrics.cpp
     runtime/test_gool.cpp
     runtime/test_golden_frame.cpp
+    runtime/test_recomp_abi.cpp
+    runtime/recomp_abi_fixture.c
 )
 
 target_include_directories(ps1Runtime_tests

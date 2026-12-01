@@ -205,6 +205,7 @@ add_custom_target(ps1Runtime_vulkan_shaders
 # Runtime library (shared between exe and tests)
 add_library(ps1Runtime_lib STATIC
     src/gte.cpp
+    src/recomp_abi_bridge.cpp
     src/games/crash3_object_presenter.cpp
     src/games/crash3_scenery_detail.cpp
     src/games/crash3_scenery_refinement.cpp
