@@ -175,6 +175,7 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/externals/SDL/include
     ${PS1_RUNTIME_DIR}/include
     ${PS1_RUNTIME_DIR}/src
+    ${MGS_UPSTREAM_DIR}/mgsByo/include
     ${MGS_UPSTREAM_DIR}/third_party/fmt/include
     ${MGS_UPSTREAM_DIR}/third_party/toml11/include
 )

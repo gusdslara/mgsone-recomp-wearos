@@ -6,6 +6,8 @@
 #include <cstring>
 #include <fstream>
 #include <gtest/gtest.h>
+#include <mgsbyo/sha256.h>
+#include <string_view>
 
 using namespace ps1;
 using namespace ps1::games::mgs;
@@ -17,15 +19,42 @@ struct AnimationSignature {
   uint16_t texture;
   std::array<uint16_t,3> atlas;
   SurfaceKind kind;
+  uint16_t size;
+  std::array<uint16_t,4> starts;
+  uint8_t startCount;
+  std::array<uint8_t,32> sha256;
+};
+// The tracked identities the runtime matches against.
+#include "../../ps1Runtime/src/games/mgs_animation_digests.inc"
+// Bring your own ROM: the bytes come from the developer's own decomp/disc
+// (scripts/mgs_animation_signatures.py --test-bytes, never committed).
+struct AnimationBytes {
+  const char *source, *symbol;
   std::span<const uint8_t> bytes;
 };
 #if __has_include("../../ps1Runtime/src/games/mgs_animation_signatures.inc")
 #include "../../ps1Runtime/src/games/mgs_animation_signatures.inc"
 #else
-static constexpr std::array<AnimationSignature, 0> animationSignatures{};
+static constexpr std::array<AnimationBytes, 0> animationTestBytes{};
 #endif
+struct TestAnimation {
+  const char *source, *symbol;
+  uint16_t texture;
+  std::array<uint16_t,3> atlas;
+  SurfaceKind kind;
+  std::span<const uint8_t> bytes;
+};
+std::vector<TestAnimation> testAnimations() {
+  std::vector<TestAnimation> out;
+  for (const auto &b : animationTestBytes)
+    for (const auto &s : animationSignatures)
+      if (std::string_view(s.source) == b.source && std::string_view(s.symbol) == b.symbol)
+        out.push_back({s.source, s.symbol, s.texture, s.atlas, s.kind, b.bytes});
+  return out;
+}
+const std::vector<TestAnimation> testAnimationList = testAnimations();
 #define MGS_REQUIRE_SIGNATURES() \
-  if (std::size(animationSignatures) == 0) GTEST_SKIP() << "assinaturas geradas do disco ausentes (bring your own ROM)"
+  if (testAnimationList.empty()) GTEST_SKIP() << "bytes das animações ausentes (bring your own ROM)"
 
 class MgsSurfaceEffectsTest : public ::testing::Test {
 protected:
@@ -60,7 +89,7 @@ protected:
     }
     return p;
   }
-  void animation(const AnimationSignature &s) {
+  void animation(const TestAnimation &s) {
     ram.assign(ram.size(),0);named("anime.c");allocation();
     word(actor+32,0x80140000);half(0x80140000,s.texture);
     word(actor+36,prim);word(actor+72,0x80118000);half(actor+66,1);
@@ -76,7 +105,7 @@ protected:
 
 TEST_F(MgsSurfaceEffectsTest, FullBytecodeIdentityAndAtlasAreRequired) {
   MGS_REQUIRE_SIGNATURES();
-  for (const auto &s : animationSignatures) {
+  for (const auto &s : testAnimationList) {
     SCOPED_TRACE(s.symbol);animation(s);
     const auto before=ram;
     captureSurfaceEffects(ram);
@@ -133,7 +162,7 @@ TEST_F(MgsSurfaceEffectsTest, BubblesPreserveAuthoredDepthOffsetWithoutMovingGeo
 
 TEST_F(MgsSurfaceEffectsTest, AuthoredParticlesRetainSignedOrderingDepth) {
   MGS_REQUIRE_SIGNATURES();
-  for(const auto &signature : animationSignatures) {
+  for(const auto &signature : testAnimationList) {
     SCOPED_TRACE(signature.symbol);animation(signature);
     for(const int offset : {2000,0,-200}) {
       half(prim+46,offset);const auto original=ram;
@@ -149,7 +178,7 @@ TEST_F(MgsSurfaceEffectsTest, AuthoredParticlesRetainSignedOrderingDepth) {
 
 TEST_F(MgsSurfaceEffectsTest, ExplosionVolumeUsesLiveCenteredExtentNotOrderingOffset) {
   MGS_REQUIRE_SIGNATURES();
-  for (const auto &signature : animationSignatures) {
+  for (const auto &signature : testAnimationList) {
     if (signature.kind != SurfaceKind::Explosion) continue;
     SCOPED_TRACE(signature.symbol);
     animation(signature);
@@ -404,7 +433,7 @@ TEST_F(MgsSurfaceEffectsTest, RadarNoiseRequiresJammingStateAndOwnedMenuAllocati
 
 TEST_F(MgsSurfaceEffectsTest, SnowStormAllowsOnlyTheConstructedLifetimeOperand) {
   MGS_REQUIRE_SIGNATURES();
-  animation(animationSignatures[0]);
+  animation(testAnimationList[0]);
   constexpr std::array<uint8_t,21> bytes{0,16,1,0,5,1,254,12,0,9,1,255,8,0,0,0,2,0,1,13,15};
   uint16_t hash=0;for(unsigned char c:std::string_view("snow_ex1")) hash=uint16_t((hash<<5)|(hash>>11))+c;
   half(0x80140000,hash);half(actor+58,1);half(actor+60,1);half(actor+62,1);
@@ -465,4 +494,34 @@ TEST(MgsSurfaceEffectsSnapshotTest, OptInRetailRamProvesAnimationLayout) {
   captureSurfaceEffects(ram);
   EXPECT_GT(metrics::get("mgs.effects.animation.identified"),0u);
   EXPECT_EQ(metrics::get("mgs.effects.animation.unknown"),0u);
+}
+
+TEST(MgsAnimationDigests, TrackedTableHoldsIdentitiesOnly) {
+  ASSERT_GT(std::size(animationSignatures), 0u);
+  for (const auto &s : animationSignatures) {
+    SCOPED_TRACE(s.symbol);
+    EXPECT_GT(s.size, 0u);
+    ASSERT_GE(s.startCount, 1u);
+    ASSERT_LE(s.startCount, 4u);
+    for (unsigned i = 0; i < s.startCount; ++i) {
+      EXPECT_GE(s.starts[i], 3u + 2u * s.startCount);
+      EXPECT_LT(s.starts[i], s.size);
+    }
+  }
+}
+
+TEST(MgsAnimationDigests, PlayerBytesHashToTheTrackedIdentity) {
+  if (std::size(animationTestBytes) == 0)
+    GTEST_SKIP() << "bytes das animações ausentes (bring your own ROM)";
+  EXPECT_EQ(testAnimationList.size(), std::size(animationTestBytes));
+  for (const auto &b : animationTestBytes)
+    for (const auto &s : animationSignatures)
+      if (std::string_view(s.source) == b.source && std::string_view(s.symbol) == b.symbol) {
+        SCOPED_TRACE(s.symbol);
+        EXPECT_EQ(b.bytes.size(), s.size);
+        EXPECT_EQ(mgsbyo::sha256(b.bytes), s.sha256);
+        ASSERT_GE(b.bytes.size(), 5u);
+        EXPECT_EQ(b.bytes[2], s.startCount);
+        EXPECT_EQ(uint16_t(b.bytes[3] * 256 + b.bytes[4]), s.starts[0]);
+      }
 }

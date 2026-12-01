@@ -113,10 +113,16 @@ then **PLAY**. Game data is prepared locally from your discs.
 ## Building from source
 
 **Bring your own ROM.** No file in this repository or in any build contains code generated from the
-game: the translation (`engine/ps1Runtime/src/recompiled_out*`) and the animation signatures
-(`engine/ps1Runtime/src/games/mgs_animation_signatures.inc`) are produced from *your* discs and are
-git-ignored. Without them the runtime builds with a stub and does not run the game. To build a
-playable copy for yourself, regenerate them from your discs with upstream's `scripts/build_alpha.sh`.
+game: the translation (`engine/ps1Runtime/src/recompiled_out*`) is produced from *your* discs and is
+git-ignored. Without it the runtime builds with a stub and does not run the game. To build a
+playable copy for yourself, regenerate it from your discs with upstream's `scripts/build_alpha.sh`.
+Surface effects recognize the game's animation scripts by SHA-256 identity only
+(`engine/ps1Runtime/src/games/mgs_animation_digests.inc`); the bytes are read from your RAM.
+
+`engine/mgsByo` is the same preparation in C++ for the player's device (`mgsPrepare` on the
+desktop): it reads disc 1, writes the native configuration and the player's overlays, recompiles to
+C and binds the decomp bridges. `scripts/tests/test_mgs_byo_parity.py` checks it against the Python
+scripts byte for byte on a synthetic disc.
 
 **Wear OS / Android** (JDK 17, Android SDK 34, NDK 28.2.13676358, CMake 3.22.1):
 

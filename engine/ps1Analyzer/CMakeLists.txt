@@ -8,6 +8,7 @@ add_library(ps1Analyzer_lib
     src/config_generator.cpp
     src/disc_reader.cpp
     src/overlay_scanner.cpp
+    src/analyze.cpp
 )
 
 target_include_directories(ps1Analyzer_lib

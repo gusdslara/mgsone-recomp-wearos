@@ -310,6 +310,8 @@ endif()
 
 target_include_directories(ps1Runtime_lib
     PUBLIC include
+    # Header-only SHA-256 (animation identities from the player's RAM).
+    PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/../mgsByo/include
     PRIVATE src
 )
 

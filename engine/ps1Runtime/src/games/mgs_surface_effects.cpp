@@ -2,6 +2,7 @@
 #include "runtime/games/mgs_profile.h"
 #include "runtime/games/mgs_scene.h"
 #include "runtime/metrics.h"
+#include <mgsbyo/sha256.h>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -18,15 +19,21 @@ struct AnimationSignature {
   uint16_t texture;
   std::array<uint16_t, 3> atlas;
   SurfaceKind kind;
-  std::span<const uint8_t> bytes;
+  uint16_t size;                  // full retail bytecode length
+  std::array<uint16_t, 4> starts; // script-directory offsets
+  uint8_t startCount;
+  std::array<uint8_t, 32> sha256; // of the full bytecode
 };
-// Bring your own ROM: as assinaturas vêm do disco do jogador (scripts/mgs_animation_signatures.py)
-// e não ficam no repositório. Sem elas, os efeitos de superfície ficam desligados.
-#if __has_include("mgs_animation_signatures.inc")
-#include "mgs_animation_signatures.inc"
-#else
-static constexpr std::array<AnimationSignature, 0> animationSignatures{};
-#endif
+// Bring your own ROM: identities only (scripts/mgs_animation_signatures.py).
+// The bytecode itself is read from the player's RAM and hashed here.
+#include "mgs_animation_digests.inc"
+
+// kojo/sstorm.c builds its program at runtime; bytes 8 and 9 (the native
+// lifetime) are zeroed before hashing.
+constexpr uint32_t kSnowStormSize = 21;
+constexpr std::array<uint8_t, 32> kSnowStormSha256{
+    0xb1,0x3e,0x40,0xf2,0x8b,0x4d,0xe4,0x0a,0x81,0xb2,0xbe,0xfe,0x12,0x72,0xd3,0x4c,
+    0xe3,0xe0,0xac,0xed,0xd2,0xcc,0x66,0x3c,0x85,0xa5,0xe8,0xc5,0x6e,0x6e,0xb4,0x37};
 
 struct Ram {
   std::span<const uint8_t> bytes;
@@ -39,8 +46,8 @@ struct Ram {
     return uint16_t(bytes[p]) | uint16_t(bytes[p + 1]) << 8;
   }
   uint32_t word(uint32_t p) const { return half(p) | uint32_t(half(p+2)) << 16; }
-  bool equal(uint32_t p, std::span<const uint8_t> v) const {
-    return valid(p, v.size()) && !std::memcmp(bytes.data() + (p & 0x1fffffffu), v.data(), v.size());
+  std::span<const uint8_t> at(uint32_t p, uint32_t n) const {
+    return bytes.subspan(p & 0x1fffffffu, n);
   }
   std::string_view name(uint32_t p) const {
     if (!valid(p, 1)) return {};
@@ -124,27 +131,32 @@ std::optional<SurfaceKind> animationKind(const Ram &m, uint32_t actor, uint32_t 
   // SnowStorm constructs this program at runtime. Only the two-byte loop
   // duration is variable; require the complete remaining program, atlas and
   // one of its three authored texture identities (kojo/sstorm.c).
-  constexpr std::array<uint8_t,21> storm{
-      0,16,1,0,5,1,254,12,0,0,1,255,8,0,0,0,2,0,1,13,15};
   const auto hash=[](std::string_view name) {
     uint16_t h=0;for(const unsigned char c:name) h=uint16_t((h<<5)|(h>>11))+c;
     return h;
   };
   if(atlas==std::array<uint16_t,3>{1,1,1} &&
      (id==hash("snow_ex1") || id==hash("snow_ex2") || id==hash("snow_ex3")) &&
-     start>=5 && cursor>=start && cursor<start+16 && m.valid(start-5,21)) {
-    bool match=true;
-    for(unsigned i=0;i<storm.size();++i)
-      if(i!=8 && i!=9) match&=m.bytes[((start-5)&0x1fffffffu)+i]==storm[i];
-    if(match) return SurfaceKind::SnowStorm;
+     start>=5 && cursor>=start && cursor<start+16 && m.valid(start-5,kSnowStormSize)) {
+    std::array<uint8_t,kSnowStormSize> program;
+    const auto live=m.at(start-5,kSnowStormSize);
+    std::copy(live.begin(),live.end(),program.begin());
+    program[8]=program[9]=0;
+    if(mgsbyo::sha256(program)==kSnowStormSha256) return SurfaceKind::SnowStorm;
   }
   std::optional<SurfaceKind> found;
+  // Identical bytecode (one digest) per base address and size, hashed once.
+  std::optional<std::pair<uint64_t, std::array<uint8_t, 32>>> last;
   for (const auto &s : animationSignatures) {
     if (s.texture != id || s.atlas != atlas) continue;
-    for (unsigned i = 0; i < s.bytes[2]; ++i) {
-      const uint32_t offset = uint32_t(s.bytes[3 + i*2]) * 256 + s.bytes[4 + i*2];
-      if (start < offset || cursor < start || cursor >= start - offset + s.bytes.size() ||
-          !m.equal(start - offset, s.bytes)) continue;
+    for (unsigned i = 0; i < s.startCount; ++i) {
+      const uint32_t offset = s.starts[i];
+      if (start < offset || cursor < start || cursor >= start - offset + s.size ||
+          !m.valid(start - offset, s.size)) continue;
+      const uint64_t key = uint64_t(start - offset) << 16 | s.size;
+      if (!last || last->first != key)
+        last.emplace(key, mgsbyo::sha256(m.at(start - offset, s.size)));
+      if (last->second != s.sha256) continue;
       if (found && *found != s.kind) return {}; // shared bytecode with ambiguous semantics
       found = s.kind;
     }
