@@ -41,6 +41,8 @@
 #include <sys/resource.h>
 
 #include "runtime/vblank_scheduler.h"
+#include "mgs_byo_prepare.h"
+#include <mgsbyo/translation_cache.h>
 
 #define LOG_TAG "MGSNative"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -405,6 +407,18 @@ int SDL_main(int argc, char* argv[]) {
         return 1;
     }
     LOGI("Found MGS1 Disc 1: %s", discPath.c_str());
+
+    // Bring your own ROM: this binary carries no game code. It comes from the
+    // player's disc, translated and compiled here once, then loaded from the
+    // sealed cache. Declared before the game thread so it outlives it.
+    std::unique_ptr<mgsbyo::LoadedTranslation> translation =
+        mgsPrepareTranslation(sdlRenderer, discPath);
+    if (!translation) {
+        SDL_DestroyRenderer(sdlRenderer);
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
 
     // Core PS1 Hardware Subsystems allocated on HEAP to avoid Android thread stack overflow
     auto memory = std::make_unique<ps1::Memory>();

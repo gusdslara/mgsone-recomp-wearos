@@ -57,6 +57,10 @@ android {
             res.srcDirs = [
                 'src/main/res'
             ]
+            // PsyQ library signatures for the on-device analyzer (bring your own ROM).
+            assets.srcDirs = [
+                '../../engine/ps1Analyzer/data'
+            ]
         }
     }
 

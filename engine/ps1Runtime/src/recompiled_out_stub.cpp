@@ -1,23 +1,26 @@
-// recompiled_out_stub.cpp -- CI / test build placeholder
+// recompiled_out_stub.cpp -- the build without a linked game translation
 //
-// Used by CMake when the real recompiled_out.cpp has not been generated.
-// The real file is produced by `ps1Recomp <config.toml> <output.cpp>`, which
-// translates the game's MIPS instructions to C++.
+// Bring your own ROM: release builds carry no translation of the game. The
+// player's device generates one in C and compiles it with libtcc; the loader
+// installs its tables (ps1::abi::installModule) and these entry points
+// dispatch over them. Without an installed module (CI, unit tests) every
+// call is a no-op, as before.
 //
-// This stub satisfies the linker for unit tests and CI pipelines that do not
-// run a game binary.
+// A desktop C++ translation (`ps1Recomp <config.toml> recompiled_out.cpp`)
+// replaces this file and brings its own dispatcher.
 
 #include <cstdint>
 #include <runtime/cpu_context.h>
+#include <runtime/recomp_module_dispatch.h>
 
 void recomp_init_dispatch_table() {
-    // no-op: no game loaded
+    // Tables come sorted from the loaded module; nothing to build.
 }
 
-void recomp_dispatch(uint8_t* /*rdram*/, recomp_context* /*ctx*/, uint32_t /*addr*/) {
-    // no-op: no game loaded
+void recomp_dispatch(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
+    ps1::abi::moduleDispatch(rdram, ctx, addr);
 }
 
-void recomp_resume_dispatch(uint8_t* /*rdram*/, recomp_context* /*ctx*/, uint32_t /*addr*/) {
-    // no-op: no game loaded (resume after a kernel thread switch or savestate)
+void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
+    ps1::abi::moduleResumeDispatch(rdram, ctx, addr);
 }

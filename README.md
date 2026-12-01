@@ -124,6 +124,14 @@ desktop): it reads disc 1, writes the native configuration and the player's over
 C and binds the decomp bridges. `scripts/tests/test_mgs_byo_parity.py` checks it against the Python
 scripts byte for byte on a synthetic disc.
 
+On the watch, the first launch shows "Preparando o jogo": the app translates disc 1 to C, compiles
+every unit with **libtcc** (TinyCC, shipped as the replaceable `libtcc.so`, source and LGPL terms in
+[third_party/tinycc](third_party/tinycc)) into a sealed object cache (`files/translation/seal.txt`:
+SHA-256 of each object, the disc/translator identity and the compiler), then deletes the C sources,
+the configuration, the executable copy and the overlay images. Later launches verify the seal and
+relocate the objects in memory; a broken seal or an app update with another translator prepares the
+game again. `mgsPrepare prepare|compile|check` runs the same steps on the desktop.
+
 **Wear OS / Android** (JDK 17, Android SDK 34, NDK 28.2.13676358, CMake 3.22.1):
 
 ```bash
@@ -185,7 +193,8 @@ and [docs/engine-provenance.json](docs/engine-provenance.json).
 ## License
 
 The engine and this port are licensed under **GPL-3.0** ([LICENSE](LICENSE)). Third-party code keeps
-its own license and notices. The FoxdieTeam texture adaptation carries no separate license grant;
+its own license and notices; TinyCC (libtcc) is LGPL-2.1-or-later, see
+[third_party/tinycc](third_party/tinycc). The FoxdieTeam texture adaptation carries no separate license grant;
 see the notices before reusing it. Game code and data remain the property of Konami.
 
 Please report issues with the build version, device (watch model / OS / GPU), disc and exact steps.

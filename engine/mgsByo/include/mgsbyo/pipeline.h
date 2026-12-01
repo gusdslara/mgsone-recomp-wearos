@@ -32,8 +32,30 @@ struct Translation {
 /// recompiles to C and installs the decomp bridges.
 Translation translateGame(const TranslateOptions &options);
 
-/// Removes everything translateGame wrote except the overlay images the
-/// runtime loads (call once the translation is compiled and sealed).
+/// Removes everything translateGame wrote: the executable copy, the
+/// configuration, the player's overlay images and the C sources (call once
+/// the translation is compiled and sealed; the runtime reads none of them).
 void removeIntermediates(const Translation &translation);
+
+/// Identity of a translation in the sealed cache: the verified executable,
+/// the options and the translator build (MGS_BYO_TRANSLATOR_ID).
+std::string translationIdentity(const std::string &exeSha256, bool campaign);
+
+/// SHA-256 of SLUS_005.94 read from disc 1 (cheap: ~600 KB).
+std::string discExecutableDigest(const std::filesystem::path &image);
+
+struct PreparedGame {
+  std::filesystem::path cacheDir;
+  std::string identity;
+  bool compiledNow = false; // false: a valid sealed cache was reused
+};
+
+/// Makes sure `cacheDir` holds the sealed translation of this disc. Reuses
+/// a valid seal; otherwise translates in options.workDir, compiles every
+/// unit with libtcc (progress stage "compile"), seals the objects and
+/// removes the intermediates. Throws std::runtime_error on failure, leaving
+/// neither a partial cache nor intermediates behind.
+PreparedGame prepareGame(const TranslateOptions &options,
+                         const std::filesystem::path &cacheDir);
 
 } // namespace mgsbyo

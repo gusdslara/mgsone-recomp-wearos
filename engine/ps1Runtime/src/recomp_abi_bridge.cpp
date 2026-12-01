@@ -6,6 +6,7 @@
 #include <runtime/recomp_abi_bridge.h>
 
 #include <csetjmp>
+#include <setjmp.h> // _setjmp / _longjmp
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -49,6 +50,16 @@ static_assert(sizeof(recomp_abi_ctx) <= sizeof(CPUContext));
 
 // --- exception transport ----------------------------------------------------
 
+// Every call into translated code passes through invoke(). Bionic's setjmp
+// also saves the signal mask (a syscall); the boundary never changes it.
+#if defined(_WIN32)
+#define RECOMP_SETJMP(buf) setjmp(buf)
+#define RECOMP_LONGJMP(buf) std::longjmp(buf, 1)
+#else
+#define RECOMP_SETJMP(buf) _setjmp(buf)
+#define RECOMP_LONGJMP(buf) _longjmp(buf, 1)
+#endif
+
 struct Frame {
   std::jmp_buf buf;
   std::exception_ptr pending;
@@ -58,7 +69,7 @@ struct Frame {
 
 thread_local Frame *t_top = nullptr;
 
-[[noreturn]] void jumpToBoundary() { std::longjmp(t_top->buf, 1); }
+[[noreturn]] void jumpToBoundary() { RECOMP_LONGJMP(t_top->buf); }
 
 // Runs a runtime service. Outside invoke() (host-linked code, tests) the
 // exception propagates normally. Inside, it is parked in the innermost
@@ -385,7 +396,7 @@ void invoke(recomp_abi_fn fn, uint8_t *rdram, recomp_context *ctx) {
   frame.prev = t_top;
   frame.drainDepth = ctx->callbackDrainBlockDepth;
   t_top = &frame;
-  if (setjmp(frame.buf) == 0) {
+  if (RECOMP_SETJMP(frame.buf) == 0) {
     fn(rdram, toAbi(ctx));
     t_top = frame.prev;
     return;
