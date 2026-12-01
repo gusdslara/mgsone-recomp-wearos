@@ -68,6 +68,16 @@ bool MGSWear_IsFirstPersonMode(void) {
     return (s_touchButtons & 0x1000) != 0 || s_inFirstPerson;
 }
 
+static volatile bool s_gameReady = false;
+
+void MGSWear_SetGameReady(bool ready) {
+    s_gameReady = ready;
+}
+
+bool MGSWear_IsGameReady(void) {
+    return s_gameReady;
+}
+
 bool MGSWear_IsInCodec(void) {
     return (s_touchButtons & 0x0001) != 0 || s_inCodec;
 }
@@ -124,6 +134,13 @@ Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeIsInCodec(JNIEnv *env, jclass 
     (void)env;
     (void)clazz;
     return MGSWear_IsInCodec() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jboolean JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeIsGameReady(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return MGSWear_IsGameReady() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL __attribute__((visibility("default")))

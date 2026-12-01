@@ -21,6 +21,10 @@ void MGSWear_InitInput(void);
 void MGSWear_PollInput(MGSWearPadState *pad);
 bool MGSWear_IsFirstPersonMode(void);
 bool MGSWear_IsInCodec(void);
+// False while the game is being prepared (bring your own ROM): the touch
+// overlay stays hidden and ignores touches until the translation is loaded.
+void MGSWear_SetGameReady(bool ready);
+bool MGSWear_IsGameReady(void);
 int  MGSWear_GetScreenMode(void);
 void MGSWear_CycleScreenMode(void);
 

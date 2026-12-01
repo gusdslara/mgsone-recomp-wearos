@@ -419,6 +419,7 @@ int SDL_main(int argc, char* argv[]) {
         SDL_Quit();
         return 1;
     }
+    MGSWear_SetGameReady(true); // show the touch controls from here on
 
     // Core PS1 Hardware Subsystems allocated on HEAP to avoid Android thread stack overflow
     auto memory = std::make_unique<ps1::Memory>();

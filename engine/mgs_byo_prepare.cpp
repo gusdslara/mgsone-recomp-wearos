@@ -69,10 +69,11 @@ void drawScreen(SDL_Renderer *r, const std::string &title, const std::string &li
   SDL_SetRenderDrawColor(r, 10, 14, 13, 255);
   SDL_RenderClear(r);
   const float unit = float(std::min(w, h)) / 480.0f;
-  const float scale = std::max(1.0f, std::floor(2.0f * unit));
+  // 8 px debug glyphs: 2x (16 px) on 384-480 px watch faces, 3x on larger.
+  const float scale = std::max(2.0f, std::round(2.0f * unit));
   const float cy = float(h) / 2.0f;
   centeredText(r, cy - 70.0f * unit, scale, title, w, 232, 236, 234);
-  centeredText(r, cy - 22.0f * unit, std::max(1.0f, scale - 1.0f), line, w, 150, 162, 157);
+  centeredText(r, cy - 22.0f * unit, scale, line, w, 150, 162, 157);
   if (showBar) {
     const float barW = 240.0f * unit, barH = 8.0f * unit;
     const SDL_FRect track{(float(w) - barW) / 2.0f, cy + 14.0f * unit, barW, barH};
@@ -82,11 +83,11 @@ void drawScreen(SDL_Renderer *r, const std::string &title, const std::string &li
     fill.w = barW * std::clamp(fraction, 0.0f, 1.0f);
     SDL_SetRenderDrawColor(r, 111, 207, 151, 255);
     SDL_RenderFillRect(r, &fill);
-    centeredText(r, cy + 36.0f * unit, std::max(1.0f, scale - 1.0f),
+    centeredText(r, cy + 36.0f * unit, scale,
                  std::to_string(int(fraction * 100.0f + 0.5f)) + "%", w, 150, 162, 157);
   }
   if (!footer.empty())
-    centeredText(r, cy + 72.0f * unit, std::max(1.0f, scale - 1.0f), footer, w, 110, 120, 116);
+    centeredText(r, cy + 80.0f * unit, std::max(1.0f, scale - 0.5f), footer, w, 110, 120, 116);
   SDL_RenderPresent(r);
 }
 
@@ -248,7 +249,7 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
     if (quit)
       return nullptr;
     if (!progress.error.empty()) {
-      showError(renderer, progress.error.substr(0, progress.error.find('\n')).substr(0, 40));
+      showError(renderer, progress.error.substr(0, progress.error.find('\n')).substr(0, 26));
       return nullptr;
     }
   }
@@ -259,6 +260,6 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
   // A cache that does not load right after compiling is removed, so the
   // next launch prepares it again.
   fs::remove_all(cacheDir, ignored);
-  showError(renderer, reason.substr(0, reason.find('\n')).substr(0, 40));
+  showError(renderer, reason.substr(0, reason.find('\n')).substr(0, 26));
   return nullptr;
 }

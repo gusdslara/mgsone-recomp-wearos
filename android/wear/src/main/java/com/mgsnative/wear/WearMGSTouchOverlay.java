@@ -45,6 +45,7 @@ public class WearMGSTouchOverlay extends View {
     public static native boolean nativeIsInCodec();
     public static native int nativeCycleScreenMode();
     public static native void nativeSetScreenRound(boolean round);
+    public static native boolean nativeIsGameReady();
 
     // PS1 Bitmasks (Active HIGH in Java; converted to Active LOW in native C)
     public static final int BTN_MASK_SELECT   = 0x0001; // Codec
@@ -200,8 +201,18 @@ public class WearMGSTouchOverlay extends View {
         paintPrintVignette.setShader(vignette);
     }
 
+    /** False while the native side prepares the game from the player's disc. */
+    private static boolean gameReady() {
+        try {
+            return nativeIsGameReady();
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!gameReady()) return false; // nothing to control during "Preparando o jogo"
         // Prevent Wear OS swipe-to-dismiss gesture from taking over touch events
         if (getParent() != null) {
             getParent().requestDisallowInterceptTouchEvent(true);
@@ -454,6 +465,10 @@ public class WearMGSTouchOverlay extends View {
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
+        if (!gameReady()) {
+            postInvalidateDelayed(250); // appear as soon as the game is loaded
+            return;
+        }
         float w = getWidth();
         float h = getHeight();
         float cx = w / 2f;
