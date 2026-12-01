@@ -136,7 +136,15 @@ file(GLOB RECOMP_SHARD_SRC CONFIGURE_DEPENDS
     "${PS1_RUNTIME_DIR}/src/recompiled_out.part*.cpp"
 )
 
-set(RECOMP_MAIN_SRC "${PS1_RUNTIME_DIR}/src/recompiled_out.cpp")
+# Bring your own ROM: a tradução do jogo (recompiled_out*) não fica no repositório nem nos builds.
+# Sem ela o runtime liga o stub; o código do jogo é gerado e compilado no aparelho do jogador.
+if(EXISTS "${PS1_RUNTIME_DIR}/src/recompiled_out.cpp")
+    set(RECOMP_MAIN_SRC "${PS1_RUNTIME_DIR}/src/recompiled_out.cpp")
+else()
+    set(RECOMP_MAIN_SRC "${PS1_RUNTIME_DIR}/src/recompiled_out_stub.cpp")
+    set(RECOMP_SHARD_SRC "")
+    message(STATUS "recompiled_out.cpp ausente: usando o stub (bring your own ROM)")
+endif()
 
 # Per-ABI CPU flags. arm64-v8a is the primary target (Galaxy Watch 4+ / Pixel Watch are
 # Cortex-A53/A55 class); armeabi-v7a stays for older 32-bit-only watches.

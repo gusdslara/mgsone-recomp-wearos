@@ -31,22 +31,11 @@ released here as well.
 
 ## Downloads
 
-Grab the files from the **[latest release](https://github.com/gusdslara/mgsone-recomp-wearos/releases/latest)**.
-Every release ships a `SHA256SUMS` file.
-
-| Platform | File | Notes |
-| --- | --- | --- |
-| **Wear OS** watch (arm64-v8a + armeabi-v7a) | `mgsone-wearos-<version>-watch.apk` | Galaxy Watch 4 and newer, Pixel Watch, other Wear OS 3+ watches |
-| **Android phone** (optional) | `mgsone-wearos-<version>-phone.apk` | Sends your discs to the watch over Wi-Fi or Bluetooth |
-| **Windows** x64 | `mgsone-recomp-<version>-windows-x86_64.zip` | Vulkan GPU required; extract and run `MGSRecomp.exe` |
-| **Linux** x86_64 | `mgsone-recomp-<version>-linux-x86_64.tar.gz` | Needs Python 3.11+, SDL2 and a Vulkan driver; run `./mgs-recomp` |
-
-**Not provided — and why:**
-
-- **macOS**: the desktop renderer is Vulkan-only and the engine has no macOS/MoltenVK target yet.
-- **iOS**: the mobile frontend is Android-specific (JNI input bridge, `android/log`, Java disc
-  transfer UI). An iOS build would need a real port of that layer; there is no honest unsigned
-  `.ipa` to offer today.
+> [!IMPORTANT]
+> **No downloads for now.** Earlier releases (v0.1.0 to v0.1.2) shipped the recompiled game code
+> inside the packages and were withdrawn. A new release will come when the game code is generated and
+> compiled **on your device** from your own disc (the same model as FFTARecomp-wearOS): pick or send
+> your disc, the app prepares the game locally, then keeps only what it needs to run.
 
 ## Installing on Wear OS
 
@@ -123,8 +112,11 @@ then **PLAY**. Game data is prepared locally from your discs.
 
 ## Building from source
 
-The generated game translation (`engine/ps1Runtime/src/recompiled_out*.cpp`) is tracked in this
-fork, so no disc is needed to *build*; it is only needed to *play*.
+**Bring your own ROM.** No file in this repository or in any build contains code generated from the
+game: the translation (`engine/ps1Runtime/src/recompiled_out*`) and the animation signatures
+(`engine/ps1Runtime/src/games/mgs_animation_signatures.inc`) are produced from *your* discs and are
+git-ignored. Without them the runtime builds with a stub and does not run the game. To build a
+playable copy for yourself, regenerate them from your discs with upstream's `scripts/build_alpha.sh`.
 
 **Wear OS / Android** (JDK 17, Android SDK 34, NDK 28.2.13676358, CMake 3.22.1):
 

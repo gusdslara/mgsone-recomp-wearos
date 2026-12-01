@@ -20,7 +20,13 @@ struct AnimationSignature {
   SurfaceKind kind;
   std::span<const uint8_t> bytes;
 };
+// Bring your own ROM: as assinaturas vêm do disco do jogador (scripts/mgs_animation_signatures.py)
+// e não ficam no repositório. Sem elas, os efeitos de superfície ficam desligados.
+#if __has_include("mgs_animation_signatures.inc")
 #include "mgs_animation_signatures.inc"
+#else
+static constexpr std::array<AnimationSignature, 0> animationSignatures{};
+#endif
 
 struct Ram {
   std::span<const uint8_t> bytes;
