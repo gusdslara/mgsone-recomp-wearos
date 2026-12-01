@@ -171,8 +171,31 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
     return nullptr;
   }
 
+  // Loading verifies the seal itself (hashing ~26 MB of objects takes about
+  // half a second on a Cortex-A53/A55), so the usual launch checks it once.
+  const auto load = [&](std::string &reason) -> std::unique_ptr<mgsbyo::LoadedTranslation> {
+    try {
+      const auto started = std::chrono::steady_clock::now();
+      auto loaded = mgsbyo::loadTranslation(cacheDir, identity, ps1::abi::runtimeApi());
+      if (const char *invalid = ps1::abi::validateModule(loaded->module()))
+        throw std::runtime_error(invalid);
+      ps1::abi::installModule(loaded->module());
+      LOGI("BYO: translation loaded in %lld ms (%u functions)",
+           (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+               std::chrono::steady_clock::now() - started).count(),
+           loaded->module()->function_count);
+      return loaded;
+    } catch (const std::exception &e) {
+      reason = e.what();
+      return nullptr;
+    }
+  };
+
+  drawScreen(renderer, "Preparando o jogo", stageText("load"), 1.0f, false, "");
   std::string reason;
-  if (!mgsbyo::sealedCacheValid(cacheDir, identity, &reason)) {
+  if (auto loaded = load(reason))
+    return loaded;
+  {
     LOGI("BYO: preparing the translation (%s)", reason.c_str());
     Progress progress;
     std::thread worker([&] {
@@ -225,21 +248,11 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
   }
 
   drawScreen(renderer, "Preparando o jogo", stageText("load"), 1.0f, false, "");
-  try {
-    const auto started = std::chrono::steady_clock::now();
-    auto loaded = mgsbyo::loadTranslation(cacheDir, identity, ps1::abi::runtimeApi());
-    if (const char *invalid = ps1::abi::validateModule(loaded->module()))
-      throw std::runtime_error(invalid);
-    ps1::abi::installModule(loaded->module());
-    LOGI("BYO: translation loaded in %lld ms (%u functions)",
-         (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-             std::chrono::steady_clock::now() - started).count(),
-         loaded->module()->function_count);
+  if (auto loaded = load(reason))
     return loaded;
-  } catch (const std::exception &e) {
-    // A cache that no longer loads is prepared again next launch.
-    fs::remove_all(cacheDir, ignored);
-    showError(renderer, std::string(e.what()).substr(0, 40));
-    return nullptr;
-  }
+  // A cache that does not load right after compiling is removed, so the
+  // next launch prepares it again.
+  fs::remove_all(cacheDir, ignored);
+  showError(renderer, reason.substr(0, reason.find('\n')).substr(0, 40));
+  return nullptr;
 }
