@@ -162,9 +162,11 @@ To regenerate the translation from your own discs, follow upstream's `scripts/bu
 
 - [`ci.yml`](.github/workflows/ci.yml) — Python checks, source-only engine build and unit tests
   (stub game), plus an Android arm64 build of the watch and phone APKs.
-- [`release.yml`](.github/workflows/release.yml) — on a `v*` tag, builds the Android APKs, the
-  Linux package and the cross-compiled Windows ZIP, checks that no game data is packaged, and
-  attaches everything plus `SHA256SUMS` to the GitHub Release.
+- [`release.yml`](.github/workflows/release.yml) — on a `v*` tag, builds the watch and phone APKs,
+  checks that no disc data or translated game function is packaged, and attaches them with the
+  TinyCC source (`tinycc-43c7708-source.zip`, LGPL) and `SHA256SUMS` to the GitHub Release. The
+  desktop packages have no on-device translation yet; they build only from a manual run with
+  `desktop` checked.
 
 ## Credits
 

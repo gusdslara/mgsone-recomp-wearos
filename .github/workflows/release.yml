@@ -1,15 +1,22 @@
 name: Release
 
-# PAUSADO (bring your own ROM). As releases antigas compilavam a tradução do jogo (recompiled_out*.cpp)
-# dentro dos pacotes e foram retiradas. Este workflow só volta a rodar por tag quando o código do jogo
-# for gerado e compilado no aparelho do jogador a partir do disco dele (modelo do FFTARecomp com TinyCC).
-# Até lá ele só roda manualmente e, sem a tradução no repositório, produz builds com o stub.
+# Bring your own ROM: nenhum pacote leva código ou dado gerado do jogo. O relógio traduz o disco do
+# jogador e compila a tradução no aparelho com libtcc (third_party/tinycc); o código-fonte do TinyCC
+# vai anexado à release (LGPL). Por tag v* sai só o Android (relógio + celular). Os pacotes de
+# desktop ainda não têm o carregador do aparelho (rodariam o stub): só por execução manual, com
+# `desktop` marcado.
 on:
+  push:
+    tags: ['v*']
   workflow_dispatch:
     inputs:
       tag:
         description: Release tag to attach to (builds the ref this workflow runs on)
         required: true
+      desktop:
+        description: Also build the Linux/Windows desktop packages (no on-device translation yet)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -74,16 +81,29 @@ jobs:
           cp android/companion/build/outputs/apk/release/companion-release*.apk "dist/mgsone-wearos-$TAG-phone$suffix.apk"
           for apk in dist/*.apk; do
             if unzip -l "$apk" | grep -Ei '\.(bin|cue|iso|chd|img|mcd)$'; then echo "Game data in $apk" >&2; exit 1; fi
+            # No translated game function may be compiled into any native library.
+            rm -rf "$RUNNER_TEMP/libs" && mkdir -p "$RUNNER_TEMP/libs"
+            unzip -q -o "$apk" 'lib/*' -d "$RUNNER_TEMP/libs" 2>/dev/null || true
+            for so in $(find "$RUNNER_TEMP/libs" -name '*.so'); do
+              if strings "$so" | grep -Eq '^(func|overlay)_[0-9a-zA-Z]*800[0-9A-F]{5}'; then
+                echo "Translated game code in $apk ($so)" >&2; exit 1
+              fi
+            done
           done
+          # TinyCC is LGPL: its complete source travels with the binaries that carry libtcc.so.
+          cp third_party/tinycc/source.zip "dist/tinycc-43c7708-source.zip"
           ls -la dist
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/tinycc-*-source.zip
           if-no-files-found: error
 
   linux:
     name: Linux x86_64 desktop
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -113,6 +133,7 @@ jobs:
 
   windows:
     name: Windows x64 desktop (cross-compiled)
+    if: github.event_name == 'workflow_dispatch' && inputs.desktop
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     steps:
@@ -144,7 +165,11 @@ jobs:
   publish:
     name: Publish release
     needs: [android, linux, windows]
-    if: github.event_name != 'pull_request'
+    # Desktop jobs are skipped unless asked for; publish needs every job that ran to succeed.
+    if: >-
+      always() && github.event_name != 'pull_request' &&
+      needs.android.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
