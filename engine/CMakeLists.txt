@@ -37,6 +37,7 @@ add_subdirectory(third_party/fmt)
 # Project components
 add_subdirectory(ps1Analyzer)
 add_subdirectory(ps1Recomp)
+add_subdirectory(mgsByo)
 option(PS1RECOMP_BUILD_RUNTIME "Build ps1Runtime" ON)
 if(PS1RECOMP_BUILD_RUNTIME)
     add_subdirectory(ps1Runtime)

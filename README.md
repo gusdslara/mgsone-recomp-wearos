@@ -113,10 +113,24 @@ then **PLAY**. Game data is prepared locally from your discs.
 ## Building from source
 
 **Bring your own ROM.** No file in this repository or in any build contains code generated from the
-game: the translation (`engine/ps1Runtime/src/recompiled_out*`) and the animation signatures
-(`engine/ps1Runtime/src/games/mgs_animation_signatures.inc`) are produced from *your* discs and are
-git-ignored. Without them the runtime builds with a stub and does not run the game. To build a
-playable copy for yourself, regenerate them from your discs with upstream's `scripts/build_alpha.sh`.
+game: the translation (`engine/ps1Runtime/src/recompiled_out*`) is produced from *your* discs and is
+git-ignored. Without it the runtime builds with a stub and does not run the game. To build a
+playable copy for yourself, regenerate it from your discs with upstream's `scripts/build_alpha.sh`.
+Surface effects recognize the game's animation scripts by SHA-256 identity only
+(`engine/ps1Runtime/src/games/mgs_animation_digests.inc`); the bytes are read from your RAM.
+
+`engine/mgsByo` is the same preparation in C++ for the player's device (`mgsPrepare` on the
+desktop): it reads disc 1, writes the native configuration and the player's overlays, recompiles to
+C and binds the decomp bridges. `scripts/tests/test_mgs_byo_parity.py` checks it against the Python
+scripts byte for byte on a synthetic disc.
+
+On the watch, the first launch shows "Preparando o jogo": the app translates disc 1 to C, compiles
+every unit with **libtcc** (TinyCC, shipped as the replaceable `libtcc.so`, source and LGPL terms in
+[third_party/tinycc](third_party/tinycc)) into a sealed object cache (`files/translation/seal.txt`:
+SHA-256 of each object, the disc/translator identity and the compiler), then deletes the C sources,
+the configuration, the executable copy and the overlay images. Later launches verify the seal and
+relocate the objects in memory; a broken seal or an app update with another translator prepares the
+game again. `mgsPrepare prepare|compile|check` runs the same steps on the desktop.
 
 **Wear OS / Android** (JDK 17, Android SDK 34, NDK 28.2.13676358, CMake 3.22.1):
 
@@ -148,9 +162,11 @@ To regenerate the translation from your own discs, follow upstream's `scripts/bu
 
 - [`ci.yml`](.github/workflows/ci.yml) — Python checks, source-only engine build and unit tests
   (stub game), plus an Android arm64 build of the watch and phone APKs.
-- [`release.yml`](.github/workflows/release.yml) — on a `v*` tag, builds the Android APKs, the
-  Linux package and the cross-compiled Windows ZIP, checks that no game data is packaged, and
-  attaches everything plus `SHA256SUMS` to the GitHub Release.
+- [`release.yml`](.github/workflows/release.yml) — on a `v*` tag, builds the watch and phone APKs,
+  checks that no disc data or translated game function is packaged, and attaches them with the
+  TinyCC source (`tinycc-43c7708-source.zip`, LGPL) and `SHA256SUMS` to the GitHub Release. The
+  desktop packages have no on-device translation yet; they build only from a manual run with
+  `desktop` checked.
 
 ## Credits
 
@@ -179,7 +195,8 @@ and [docs/engine-provenance.json](docs/engine-provenance.json).
 ## License
 
 The engine and this port are licensed under **GPL-3.0** ([LICENSE](LICENSE)). Third-party code keeps
-its own license and notices. The FoxdieTeam texture adaptation carries no separate license grant;
+its own license and notices; TinyCC (libtcc) is LGPL-2.1-or-later, see
+[third_party/tinycc](third_party/tinycc). The FoxdieTeam texture adaptation carries no separate license grant;
 see the notices before reusing it. Game code and data remain the property of Konami.
 
 Please report issues with the build version, device (watch model / OS / GPU), disc and exact steps.

@@ -133,18 +133,20 @@ def main():
         s += f'additional_cues = [{json.dumps(str(second.resolve(strict=True)))}]\n'
     s += '\n[video]\nbackend = "vulkan"\nvsync = false\npgxp = false\ntrue_depth = false\ntrue_color = false\n'
     s += '\n[game]\nprofile = "mgs_usa_v1_0"\nwidescreen_16_9 = true\nfast_loading = true\n\n[timing]\nvideo_standard = "ntsc"\n'
-    s += '\n[instruction_overrides]\n"0x8008FF54" = "if (ctx->bios) ps1::runtimeBiosDrainPendingCallbacks(ctx->bios, 0x8008FF50u); pgxp_addiu(ctx, 4, 0, -1);"\n'
-    s += '\n"0x80017B38" = "extern void mgsAdjustProjection(recomp_context*); mgsAdjustProjection(ctx); pgxp_invalidate_gpr(ctx, 3); ctx->r3 = (int16_t)MEM_READ16(ctx, ctx->r4 + 6);"\n'
+    s += '\n[instruction_overrides]\n"0x8008FF54" = "RECOMP_BIOS_DRAIN(ctx, 0x8008FF50u); pgxp_addiu(ctx, 4, 0, -1);"\n'
+    s += '\n"0x80017B38" = "RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_ADJUST_PROJECTION, 0x80017B38u); pgxp_invalidate_gpr(ctx, 3); ctx->r3 = (int16_t)MEM_READ16(ctx, ctx->r4 + 6);"\n'
     # Observe DG_ChanlUnits[1] before bounds and [6] before sorting. Hooks at
     # the default callback entries were bypassed by s12c's fog replacements.
-    s += '\n"0x80018780" = "extern void mgsBeforeChannelUnit(recomp_context*); mgsBeforeChannelUnit(ctx); pgxp_invalidate_gpr(ctx, 2); ctx->r2 = pgxp_load_word(ctx, 2, ctx->r18);"\n'
+    s += '\n"0x80018780" = "RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_BEFORE_CHANNEL_UNIT, 0x80018780u); pgxp_invalidate_gpr(ctx, 2); ctx->r2 = pgxp_load_word(ctx, 2, ctx->r18);"\n'
     # Observe subdivision lineage without modifying original subdivision or RAM.
-    for pc, name, original in (
-        (0x8001A618, 'mgsBeginMeshDivide', 'pgxp_addiu(ctx, 29, 29, -48);'),
-        (0x80019F60, 'mgsMeshDivideGrid', 'pgxp_addiu(ctx, 29, 29, -56);'),
-        (0x80019CDC, 'mgsMeshDivideCopy', 'pgxp_addiu(ctx, 29, 29, -24);'),
-        (0x80019F48, 'mgsMeshDividePacket', 'pgxp_store_word(ctx, 6, ctx->r4, ctx->r6);')):
-        code = f'extern void {name}(recomp_context*); {name}(ctx); {original}'
+    # Hooks are runtime services by stable id (recomp_abi.h), the same text
+    # for the C++ build and the C translation compiled on the device.
+    for pc, hook, original in (
+        (0x8001A618, 'RECOMP_HOOK_MGS_BEGIN_MESH_DIVIDE', 'pgxp_addiu(ctx, 29, 29, -48);'),
+        (0x80019F60, 'RECOMP_HOOK_MGS_MESH_DIVIDE_GRID', 'pgxp_addiu(ctx, 29, 29, -56);'),
+        (0x80019CDC, 'RECOMP_HOOK_MGS_MESH_DIVIDE_COPY', 'pgxp_addiu(ctx, 29, 29, -24);'),
+        (0x80019F48, 'RECOMP_HOOK_MGS_MESH_DIVIDE_PACKET', 'pgxp_store_word(ctx, 6, ctx->r4, ctx->r6);')):
+        code = f'RECOMP_GAME_HOOK(ctx, {hook}, 0x{pc:08X}u); {original}'
         s += f'\n"0x{pc:08X}" = {json.dumps(code)}\n'
     image = next(cue.parent.glob('*.bin'))
     disc = Disc(image)

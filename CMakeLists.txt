@@ -47,6 +47,8 @@ set(FMT_SOURCES
 
 set(PS1_RUNTIME_SOURCES
     ${PS1_RUNTIME_DIR}/src/gte.cpp
+    ${PS1_RUNTIME_DIR}/src/recomp_abi_bridge.cpp
+    ${PS1_RUNTIME_DIR}/src/recomp_module_dispatch.cpp
     ${PS1_RUNTIME_DIR}/src/games/crash3_object_presenter.cpp
     ${PS1_RUNTIME_DIR}/src/games/crash3_scenery_detail.cpp
     ${PS1_RUNTIME_DIR}/src/games/crash3_scenery_refinement.cpp
@@ -175,12 +177,62 @@ include_directories(
     ${CMAKE_CURRENT_SOURCE_DIR}/externals/SDL/include
     ${PS1_RUNTIME_DIR}/include
     ${PS1_RUNTIME_DIR}/src
+    ${MGS_UPSTREAM_DIR}/mgsByo/include
     ${MGS_UPSTREAM_DIR}/third_party/fmt/include
     ${MGS_UPSTREAM_DIR}/third_party/toml11/include
 )
 
+# Bring your own ROM: the translator that runs on the player's device
+# (analyzer, recompiler to C, disc preparation, libtcc loader). Its output
+# lives only on the device; see engine/mgsByo and third_party/tinycc.
+include(${CMAKE_CURRENT_SOURCE_DIR}/third_party/tinycc/tinycc.cmake)
+include(${MGS_UPSTREAM_DIR}/mgsByo/generated.cmake)
+set(MGS_BYO_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/mgsbyo-generated")
+mgsbyo_generate("${MGS_UPSTREAM_DIR}" "${MGS_BYO_GENERATED_DIR}")
+
+add_library(mgsbyo_device STATIC
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/elf_parser.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/function_finder.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/psyq_signatures.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/config_generator.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/disc_reader.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/overlay_scanner.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Analyzer/src/analyze.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/mips_decoder.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/instruction_emitter.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/gte_emitter.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/overlay_handler.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/hle_emitter.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/dispatch_emitter.cpp
+    ${MGS_UPSTREAM_DIR}/ps1Recomp/src/recompiler.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/disc.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/overlay_catalog.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/prepare_native.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/decomp_bridges.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/pipeline.cpp
+    ${MGS_UPSTREAM_DIR}/mgsByo/src/translation_cache.cpp
+)
+target_include_directories(mgsbyo_device
+    PUBLIC
+        ${MGS_UPSTREAM_DIR}/mgsByo/include
+        ${MGS_BYO_GENERATED_DIR}
+        ${PS1_RUNTIME_DIR}/include
+    PRIVATE
+        ${MGS_UPSTREAM_DIR}/ps1Analyzer/include
+        ${MGS_UPSTREAM_DIR}/ps1Analyzer/src
+        ${MGS_UPSTREAM_DIR}/ps1Recomp/include
+        ${MGS_UPSTREAM_DIR}/ps1Recomp/src
+        ${MGS_UPSTREAM_DIR}/third_party/ELFIO
+        ${MGS_UPSTREAM_DIR}/third_party/fmt/include
+        ${MGS_UPSTREAM_DIR}/third_party/toml11/include
+)
+# Runs once per disc: size over speed (the translation it writes is what runs).
+target_compile_options(mgsbyo_device PRIVATE -Os -g0 -DNDEBUG)
+target_link_libraries(mgsbyo_device PUBLIC tcc)
+
 set(MGS_SOURCES
     engine/mgs_main.cpp
+    engine/mgs_byo_prepare.cpp
     engine/mgs_wear_input.c
     ${FMT_SOURCES}
     ${PS1_RUNTIME_SOURCES}
@@ -199,6 +251,7 @@ if(ANDROID)
 
     target_link_libraries(mgsnative
         SDL3-shared
+        mgsbyo_device
         ${log-lib}
         ${android-lib}
         ${gles3-lib}
@@ -209,6 +262,7 @@ else()
     )
     target_link_libraries(mgsnative
         SDL3-shared
+        mgsbyo_device
     )
 endif()
 

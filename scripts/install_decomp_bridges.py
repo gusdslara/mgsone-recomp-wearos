@@ -51,7 +51,9 @@ def validate_dct_in(data, entry):
 def install(directory, executable, change_overlay=None, overlay_directory=None):
     if hashlib.sha256(executable.read_bytes()).hexdigest() != USA_SHA256:
         raise ValueError('decomp ABI manifest requires USA v1.0 SLUS_005.94')
-    sources = {p: p.read_text() for p in directory.glob('recompiled_out*.cpp')}
+    # C++ host translation or the C one for the device (same function text).
+    sources = {p: p.read_text() for pattern in ('recompiled_out*.cpp', 'recompiled_out*.c')
+               for p in directory.glob(pattern)}
     edits = {}
     # USA FS_LoadStageSync calls LoadStageFiles then CDBIOS_ReadSync. The
     # native adapter interleaves those original consumers with CD transactions.
@@ -64,8 +66,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
     owners = [p for p, text in sources.items() if marker in text]
     if len(owners) != 1:
         raise ValueError('expected one USA FS_LoadStageSync binding')
-    hook = ('\n    extern bool mgsTryFastStageSync(recomp_context*);'
-            '\n    if (mgsTryFastStageSync(ctx)) return;')
+    hook = (f'\n    if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_FAST_STAGE_SYNC, 0x{entry:08X}u)) return;')
     if marker + hook not in sources[owners[0]]:
         edits[owners[0]] = sources[owners[0]].replace(marker, marker + hook, 1)
     # USA PCX uploads are synchronous HLE LoadImage calls. Retire precisely
@@ -82,8 +83,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
         raise ValueError('expected one USA PCX scratch lifetime boundary')
     p = owners[0]
     current = edits.get(p, sources[p])
-    hook = ('\n    extern void mgsReleaseFastPcxScratch(recomp_context*);'
-            '\n    mgsReleaseFastPcxScratch(ctx);')
+    hook = '\n    RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_RELEASE_FAST_PCX_SCRATCH, 0x800207C0u);'
     if marker + hook not in current:
         edits[p] = current.replace(marker, marker + hook, 1)
     for entry in ENTRIES:
@@ -92,8 +92,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
         if len(owners) != 1:
             raise ValueError(f'expected exactly one generated entry for {entry:08X}')
         p = owners[0]
-        hook = (f'\n    extern bool mgsTryDecompiled(recomp_context*, uint32_t);'
-                f'\n    if (mgsTryDecompiled(ctx, 0x{entry:08X}u)) return;')
+        hook = f'\n    if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_DECOMPILED, 0x{entry:08X}u)) return;'
         current = edits.get(p, sources[p])
         if marker + hook not in current:
             edits[p] = current.replace(marker, marker + hook, 1)
@@ -110,8 +109,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
             if len(owners) != 1:
                 raise ValueError(f'expected one USA disc-change binding for {entry:08X}')
             p = owners[0]
-            hook = ('\n    extern bool mgsTryDiscChange(recomp_context*, uint32_t);'
-                    f'\n    if (mgsTryDiscChange(ctx, 0x{entry:08X}u)) return;')
+            hook = f'\n    if (RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_TRY_DISC_CHANGE, 0x{entry:08X}u)) return;'
             current = edits.get(p, sources[p])
             if marker + hook not in current:
                 edits[p] = current.replace(marker, marker + hook, 1)
@@ -133,7 +131,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
         marker = f'    PS1_PC_TRACE_HOOK(ctx, 0x{pc:08X}u);'
         if body.count(marker) != 1:
             raise ValueError(f'missing portable DecDCTin return in {name}')
-        hook = f'\n    if (ctx->bios) ps1::runtimeBiosDrainPendingCallbacks(ctx->bios, 0x{pc:08X}u); // completed SDK DMA IRQs'
+        hook = f'\n    RECOMP_BIOS_DRAIN(ctx, 0x{pc:08X}u); // completed SDK DMA IRQs'
         if marker + hook not in body:
             edits[p] = current[:start] + body.replace(marker, marker + hook, 1) + current[end:]
     # Validate all entries before changing any output file.

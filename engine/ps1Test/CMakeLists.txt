@@ -158,7 +158,15 @@ add_executable(ps1Runtime_tests
     runtime/test_metrics.cpp
     runtime/test_gool.cpp
     runtime/test_golden_frame.cpp
+    runtime/test_recomp_abi.cpp
+    runtime/recomp_abi_fixture.c
+    runtime/test_translation_loader.cpp
 )
+
+# The same fixture, compiled at test time by libtcc like the device does.
+set_source_files_properties(runtime/test_translation_loader.cpp PROPERTIES
+    COMPILE_DEFINITIONS
+    "RECOMP_ABI_FIXTURE_SOURCE=\"${CMAKE_CURRENT_SOURCE_DIR}/runtime/recomp_abi_fixture.c\"")
 
 target_include_directories(ps1Runtime_tests
     PRIVATE
@@ -170,6 +178,7 @@ target_link_libraries(ps1Runtime_tests
     PRIVATE
         ps1Runtime_lib
         ps1Runtime_vulkan_renderer
+        mgsByo_lib
         GTest::gtest_main
         fmt::fmt
 )

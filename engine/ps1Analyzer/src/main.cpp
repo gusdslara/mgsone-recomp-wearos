@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fmt/format.h>
+#include <ps1recomp/analyze.h>
 #include <ps1recomp/config_generator.h>
 #include <ps1recomp/disc_reader.h>
 #include <ps1recomp/elf_parser.h>
@@ -166,84 +167,8 @@ int main(int argc, char *argv[]) {
     fmt::print("Extracted to: {}\n\n", input_path);
   }
 
-  // Load ELF or PS-EXE
-
-  ps1recomp::ElfParser parser;
-  if (!parser.load(input_path)) {
-    fmt::print(stderr, "Error: {}\n", parser.getError());
-    return 1;
-  }
-
-  fmt::print("PS1 binary loaded: {}\n", input_path);
-  fmt::print("  Entry point: 0x{:08X}\n", parser.getEntryPoint());
-  fmt::print("  Sections:    {}\n", parser.getSections().size());
-  fmt::print("  Symbols:     {}\n", parser.getSymbols().size());
-  fmt::print("  Code size:   {} bytes\n", parser.getTotalCodeSize());
-  fmt::print("  Data size:   {} bytes\n", parser.getTotalDataSize());
-
-  fmt::print("\nSections:\n");
-  for (const auto &section : parser.getSections()) {
-    const char *type_str;
-    switch (section.type) {
-    case ps1recomp::SectionType::Text:
-      type_str = "TEXT";
-      break;
-    case ps1recomp::SectionType::Data:
-      type_str = "DATA";
-      break;
-    case ps1recomp::SectionType::Bss:
-      type_str = "BSS ";
-      break;
-    default:
-      type_str = "    ";
-      break;
-    }
-    fmt::print("  {:16s}  addr=0x{:08X}  size={:8d}  [{}]\n", section.name,
-               section.vaddr, section.size, type_str);
-  }
-
-  // 1. Find functions
-  ps1recomp::FunctionFinder finder;
-  finder.findFunctions(parser);
-
-  for (uint32_t addr : extraFuncs) {
-    std::string name = fmt::format("func_added_{:08X}", addr);
-    finder.addFunction(addr, name, ps1recomp::FunctionSource::Symbol);
-  }
-  if (!extraFuncs.empty()) {
-    finder.recomputeBoundaries(parser);
-  }
-
-  // 2. Classify against PsyQ
-  ps1recomp::PsyQMatcher matcher;
-  matcher.matchFunctions(parser, finder);
-
-  fmt::print("\nFunction stats:\n");
-  fmt::print("  Total functions:   {}\n", finder.getFunctionCount());
-  fmt::print("  PsyQ matches:      {}\n", matcher.getMatchCount());
-  fmt::print("  Loaded signatures: {}\n", matcher.getSignatureCount());
-
-  const auto lc = matcher.getLibraryCounts();
-  fmt::print(stderr,
-             "[PSYQ] Detected {} PsyQ functions in {} "
-             "(libgpu={}, libetc={}, libapi={}, libcd={}, libgte={}, libgs={}, other={})\n",
-             matcher.getMatchCount(), input_path,
-             lc.libgpu, lc.libetc, lc.libapi, lc.libcd, lc.libgte, lc.libgs, lc.other);
-
-  // 3. Generate config
-  if (output_path) {
-    ps1recomp::ConfigGenerator generator;
-    if (generator.generate(parser, finder, matcher, input_path.c_str(),
-                           output_path)) {
-      fmt::print("\nSuccess! Generated config at: {}\n", output_path);
-    } else {
-      fmt::print(stderr, "\nFailed to generate config: {}\n",
-                 generator.getError());
-      return 1;
-    }
-  } else {
-    fmt::print("\nNo output_config.toml specified. Skipping generation.\n");
-  }
-
-  return 0;
+  std::string error;
+  return ps1recomp::analyzeExecutable(input_path, output_path, extraFuncs, &error)
+             ? 0
+             : 1;
 }
