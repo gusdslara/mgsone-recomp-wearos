@@ -16,8 +16,8 @@ android {
         applicationId "com.mgsnative.wear"
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 4
-        versionName "0.2.0"
+        versionCode 5
+        versionName "0.2.1"
 
         ndk {
             // arm64-v8a first: Galaxy Watch 4+ and Pixel Watch run 64-bit; v7a for older watches.
