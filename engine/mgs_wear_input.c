@@ -24,6 +24,7 @@ static bool     s_inFirstPerson = false;
 static bool     s_inCodec = false;
 static volatile int  s_screenMode = 0;  // see MGSWEAR_SCREEN_* in mgs_wear_input.h
 static volatile bool s_screenRound = true; // updated from Java before the first frame
+static const uint8_t *volatile s_ram = 0;
 
 void MGSWear_InitInput(void) {
     s_touchButtons = 0;
@@ -87,12 +88,34 @@ int MGSWear_GetScreenMode(void) {
 }
 
 void MGSWear_CycleScreenMode(void) {
-    s_screenMode = (s_screenMode + 1) % 3;
-    LOGI("Screen Mode switched to: %d (0=Auto/HUD lens, 1=Full 4:3, 2=Fill)", s_screenMode);
+    // Two choices: the whole frame (Auto) and Fill. Full 4:3 is the same as Auto.
+    s_screenMode = s_screenMode == MGSWEAR_SCREEN_FILL ? MGSWEAR_SCREEN_AUTO : MGSWEAR_SCREEN_FILL;
+    LOGI("Screen Mode switched to: %d (0=whole 4:3 frame, 2=Fill)", s_screenMode);
 }
 
 bool MGSWear_IsScreenRound(void) {
     return s_screenRound;
+}
+
+void MGSWear_SetRam(const uint8_t *ram) {
+    s_ram = ram;
+}
+
+// GM_CurrentWeaponId (USA): the 15th of the game-status halfwords at
+// 0x800B7510, -1 with nothing equipped; the same word the TAS route reads as
+// "weapon" (engine/ps1Runtime/src/input/tas_route.cpp).
+#define MGSWEAR_WEAPON_ADDR 0xB752Cu
+
+static int MGSWear_GameState(void) {
+    const uint8_t *ram = s_ram;
+    if (!ram) return 0;
+    const int16_t weapon = (int16_t)(ram[MGSWEAR_WEAPON_ADDR] | (ram[MGSWEAR_WEAPON_ADDR + 1] << 8));
+    int state = 0;
+    // Real weapons are 0..9 (SOCOM to the nikita); anything else is no weapon.
+    if (weapon >= 0 && weapon < 16) state |= MGSWEAR_STATE_ARMED;
+    // GM_PlayerStatus (USA 0x800AE1C8): bit 3 while the first-person view is up.
+    if (ram[0xAE1C8] & 0x08) state |= MGSWEAR_STATE_FIRST_PERSON;
+    return state;
 }
 
 #ifdef __ANDROID__
@@ -149,6 +172,39 @@ Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetScreenRound(JNIEnv *env, jc
     (void)clazz;
     s_screenRound = round ? true : false;
     LOGI("Screen shape: %s", s_screenRound ? "round" : "square");
+}
+
+// Walking in first person: the runtime turns this into the player's step
+// (ps1Runtime/src/games/mgs_first_person.cpp).
+void mgsSetFirstPersonWalk(float x, float y);
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetFirstPersonWalk(JNIEnv *env, jclass clazz, jfloat x, jfloat y) {
+    (void)env;
+    (void)clazz;
+    mgsSetFirstPersonWalk(x, y);
+}
+
+JNIEXPORT jint JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeGetGameState(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)MGSWear_GameState();
+}
+
+JNIEXPORT void JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeSetScreenMode(JNIEnv *env, jclass clazz, jint mode) {
+    (void)env;
+    (void)clazz;
+    if (mode == MGSWEAR_SCREEN_FILL) s_screenMode = MGSWEAR_SCREEN_FILL;
+    else if (mode >= 0 && mode < 3) s_screenMode = MGSWEAR_SCREEN_AUTO;
+}
+
+JNIEXPORT jint JNICALL __attribute__((visibility("default")))
+Java_com_mgsnative_wear_WearMGSTouchOverlay_nativeGetScreenMode(JNIEnv *env, jclass clazz) {
+    (void)env;
+    (void)clazz;
+    return (jint)MGSWear_GetScreenMode();
 }
 
 JNIEXPORT jint JNICALL __attribute__((visibility("default")))

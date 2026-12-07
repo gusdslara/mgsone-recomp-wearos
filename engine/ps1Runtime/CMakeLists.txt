@@ -215,6 +215,7 @@ add_library(ps1Runtime_lib STATIC
     src/games/mgs_profile.cpp
     src/games/mgs_disc.cpp
     src/games/mgs_decomp.cpp
+    src/games/mgs_first_person.cpp
     src/games/mgs_decomp/texture.c
     src/games/mgs_asset_cache.cpp
     src/games/mgs_scene.cpp
@@ -382,6 +383,13 @@ configure_file(${CMAKE_SOURCE_DIR}/third_party/SDL_GameControllerDB/gamecontroll
     ${CMAKE_CURRENT_BINARY_DIR}/gamecontrollerdb.txt COPYONLY)
 add_executable(mgsFrontend src/frontend.cpp ${MGS_IMGUI_DIR}/backends/imgui_impl_sdlrenderer2.cpp)
 target_link_libraries(mgsFrontend PRIVATE mgs_imgui mgs_controllers toml11::toml11)
+# Atualização automática do pacote desktop (src/gl_updater.h). Só builds de release (o CI exporta
+# MGS_RELEASE_VERSION=vX.Y.Z) embutem a versão; build local sem ela nunca se atualiza sozinha.
+set(MGS_RELEASE_VERSION "$ENV{MGS_RELEASE_VERSION}" CACHE STRING "Versão da release (vX.Y.Z) para o atualizador")
+string(REGEX REPLACE "^v" "" MGS_RELEASE_VERSION_NUM "${MGS_RELEASE_VERSION}")
+if(MGS_RELEASE_VERSION_NUM MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    target_compile_definitions(mgsFrontend PRIVATE MGS_RELEASE_VERSION="${MGS_RELEASE_VERSION_NUM}")
+endif()
 
 add_library(ps1Runtime_vulkan_renderer STATIC
     src/gpu/renderer_vulkan.cpp

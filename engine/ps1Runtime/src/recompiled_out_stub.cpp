@@ -24,3 +24,7 @@ void recomp_dispatch(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
 void recomp_resume_dispatch(uint8_t* rdram, recomp_context* ctx, uint32_t addr) {
     ps1::abi::moduleResumeDispatch(rdram, ctx, addr);
 }
+
+void recomp_resume_dispatch(uint8_t* /*rdram*/, recomp_context* /*ctx*/, uint32_t /*addr*/) {
+    // no-op: no game loaded (resume after a kernel thread switch or savestate)
+}

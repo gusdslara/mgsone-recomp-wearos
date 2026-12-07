@@ -17,5 +17,7 @@ rootProject.name = "mgs-wearos"
 include ':wear'
 // Phone companion: sends the player's own discs to the watch (Wi-Fi or Bluetooth).
 include ':companion'
+// MGS1 on an Android phone (same runtime and controls as the watch app).
+include ':phone'
 // Updates from apps.gustavolara.pro (vendored from apps-hub: tools/sync-android.sh).
 include ':gl-updater'
