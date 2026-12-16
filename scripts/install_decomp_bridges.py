@@ -83,8 +83,7 @@ def install(directory, executable, change_overlay=None, overlay_directory=None):
     owners = [p for p, text in sources.items() if marker in text]
     if len(owners) != 1:
         raise ValueError('expected one USA GM_ActControl binding')
-    hook = ('\n    extern void mgsBeforeActControl(recomp_context*);'
-            '\n    mgsBeforeActControl(ctx);')
+    hook = f'\n    RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_BEFORE_ACT_CONTROL, 0x{entry:08X}u);'
     current = edits.get(owners[0], sources[owners[0]])
     if marker + hook not in current:
         edits[owners[0]] = current.replace(marker, marker + hook, 1)

@@ -19,8 +19,8 @@ android {
         applicationId "com.mgsnative.phone"
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 4
-        versionName "0.1.2"
+        versionCode 6
+        versionName "0.2.2"
 
         ndk {
             // arm64-v8a first: Galaxy Watch 4+ and Pixel Watch run 64-bit; v7a for older watches.
@@ -61,6 +61,10 @@ android {
             res.srcDirs = [
                 '../wear/src/main/res',
                 'src/main/res'
+            ]
+            // PsyQ library signatures for the on-device analyzer (bring your own ROM).
+            assets.srcDirs = [
+                '../../engine/ps1Analyzer/data'
             ]
         }
     }

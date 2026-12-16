@@ -29,7 +29,7 @@ void mgsBeginMeshDivide(recomp_context *ctx);
 void mgsMeshDivideGrid(recomp_context *ctx);
 void mgsMeshDivideCopy(recomp_context *ctx);
 void mgsMeshDividePacket(recomp_context *ctx);
-// First-person controls live on another branch; resolve the hook when linked.
+// Walking in first person (games/mgs_first_person.cpp); weak for tools that do not link it.
 #if !defined(_WIN32)
 __attribute__((weak)) void mgsBeforeActControl(recomp_context *ctx);
 #endif

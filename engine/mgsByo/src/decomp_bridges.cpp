@@ -151,6 +151,25 @@ int installDecompBridges(const BridgeOptions &options) {
     if (sources.original(owners[0]).find(marker + hook) == std::string::npos)
       sources.set(owners[0], insertedAfter(sources.original(owners[0]), marker, hook));
   }
+  // USA GM_ActControl moves a CONTROL by its step with the map's collision.
+  // The host sets the player's step just before it, for walking in first
+  // person (games/mgs_first_person.cpp); the retail body always runs.
+  {
+    const uint32_t entry = 0x80026FA4;
+    if (exeWord(entry) != 0x27bdffa8 || exeWord(entry + 4) != 0xafb1003c ||
+        exeWord(entry + 8) != 0x00808821 ||
+        exeWord(0x8005D0F4) != (0x0c000000 | ((entry >> 2) & 0x3ffffff)))
+      fail("GM_ActControl retail identity mismatch");
+    const std::string marker = fmt::format("    PS1_FUNCTION_TRACE_HOOK(ctx, 0x{:08X}u);", entry);
+    const auto owners = sources.owners(marker);
+    if (owners.size() != 1)
+      fail("expected one USA GM_ActControl binding");
+    const std::string hook = fmt::format(
+        "\n    RECOMP_GAME_HOOK(ctx, RECOMP_HOOK_MGS_BEFORE_ACT_CONTROL, 0x{:08X}u);", entry);
+    const std::string &current = sources.current(owners[0]);
+    if (current.find(marker + hook) == std::string::npos)
+      sources.set(owners[0], insertedAfter(current, marker, hook));
+  }
   // USA PCX uploads are synchronous HLE LoadImage calls. Retire precisely
   // their scratch allocation after the original deferred free in a burst.
   for (const auto &[pc, target] : std::vector<std::pair<uint32_t, uint32_t>>{

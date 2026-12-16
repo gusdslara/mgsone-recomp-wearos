@@ -71,10 +71,10 @@ jobs:
         working-directory: android
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          ./gradlew --no-daemon -Pmgs.abis=arm64-v8a -Pmgs.compileJobs=3 :wear:assembleRelease :companion:assembleRelease
+          ./gradlew --no-daemon -Pmgs.abis=arm64-v8a -Pmgs.compileJobs=3 :wear:assembleRelease :companion:assembleRelease :phone:assembleRelease
       - name: Check that no game data is packaged
         run: |
-          for apk in android/wear/build/outputs/apk/release/*.apk android/companion/build/outputs/apk/release/*.apk; do
+          for apk in android/wear/build/outputs/apk/release/*.apk android/companion/build/outputs/apk/release/*.apk android/phone/build/outputs/apk/release/*.apk; do
             if unzip -l "$apk" | grep -Ei '\.(bin|cue|iso|chd|img|mcd)$'; then echo "Game data in $apk" >&2; exit 1; fi
           done
 

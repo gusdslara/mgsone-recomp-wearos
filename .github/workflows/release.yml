@@ -72,13 +72,15 @@ jobs:
           MGS_KEY_PASSWORD: ${{ secrets.MGS_KEY_PASSWORD }}
         run: |
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          ./gradlew --no-daemon -Pmgs.compileJobs=3 :wear:assembleRelease :companion:assembleRelease
+          ./gradlew --no-daemon -Pmgs.compileJobs=3 :wear:assembleRelease :companion:assembleRelease :phone:assembleRelease
       - name: Collect APKs
         run: |
           mkdir -p dist
           suffix=$([ "${SIGNED:-}" = 1 ] && echo "" || echo "-unsigned")
           cp android/wear/build/outputs/apk/release/wear-release*.apk "dist/mgsone-wearos-$TAG-watch$suffix.apk"
           cp android/companion/build/outputs/apk/release/companion-release*.apk "dist/mgsone-wearos-$TAG-phone$suffix.apk"
+          # The game itself on an Android phone; "-phone" above is the disc-transfer companion.
+          cp android/phone/build/outputs/apk/release/phone-release*.apk "dist/mgsone-wearos-$TAG-phone-game$suffix.apk"
           for apk in dist/*.apk; do
             if unzip -l "$apk" | grep -Ei '\.(bin|cue|iso|chd|img|mcd)$'; then echo "Game data in $apk" >&2; exit 1; fi
             # No translated game function may be compiled into any native library.

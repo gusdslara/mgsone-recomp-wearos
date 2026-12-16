@@ -137,7 +137,7 @@ game again. `mgsPrepare prepare|compile|check` runs the same steps on the deskto
 ```bash
 git clone --recursive https://github.com/gusdslara/mgsone-recomp-wearos.git
 cd mgsone-recomp-wearos/android
-./gradlew :wear:assembleRelease :companion:assembleRelease
+./gradlew :wear:assembleRelease :companion:assembleRelease :phone:assembleRelease
 ```
 
 Useful properties: `-Pmgs.abis=arm64-v8a` (single ABI), `-Pmgs.compileJobs=4` (caps parallel
