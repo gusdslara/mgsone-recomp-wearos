@@ -17,9 +17,8 @@
 
 > [!IMPORTANT]
 > **You need your own, legally obtained copy of Metal Gear Solid (USA v1.0, SLUS-00594 / SLUS-00776).**
-> No build contains disc images, BIOS files or assets extracted from the game. The binaries do
-> contain *statically recompiled game code* (machine translation of the original executable),
-> which is useless without your discs. This is an unofficial fan project. It is **not affiliated
+> No build published here contains disc images, BIOS files, assets or code of the game, original or
+> recompiled: the game code is translated from your own disc. This is an unofficial fan project. It is **not affiliated
 > with, endorsed or sponsored by Konami**. *Metal Gear Solid* and all related names and marks are
 > trademarks of Konami Digital Entertainment; all other trademarks belong to their respective owners.
 
@@ -31,11 +30,18 @@ released here as well.
 
 ## Downloads
 
-> [!IMPORTANT]
-> **No downloads for now.** Earlier releases (v0.1.0 to v0.1.2) shipped the recompiled game code
-> inside the packages and were withdrawn. A new release will come when the game code is generated and
-> compiled **on your device** from your own disc (the same model as FFTARecomp-wearOS): pick or send
-> your disc, the app prepares the game locally, then keeps only what it needs to run.
+The [latest release](https://github.com/gusdslara/mgsone-recomp-wearos/releases/latest) has one APK per device,
+each for 64-bit (`arm64-v8a`) and 32-bit (`armeabi-v7a`) ARM:
+
+| File | What it is |
+| --- | --- |
+| `mgsone-wearos-<version>-watch.apk` | The game on the watch |
+| `mgsone-wearos-<version>-phone-game.apk` | The game on an Android phone |
+| `mgsone-wearos-<version>-phone.apk` | Companion that only sends the disc to the watch |
+
+None of them contains code or data of the game: on the first launch the app translates and compiles **your** disc
+on the device. To do that step on a computer instead, see
+[Build with your own ROM on a computer](#build-with-your-own-rom-on-a-computer).
 
 ## Installing on Wear OS
 
@@ -110,12 +116,38 @@ then **PLAY**. Game data is prepared locally from your discs.
 > Desktop packages inherit upstream's **untested alpha** status: a continuous start-to-finish
 > playthrough and every boss fight are not certified. Keep in-game Codec saves as well as quick states.
 
+## Build with your own ROM on a computer
+
+1. Put your disc 1 (`.chd`, or `.cue` + `.bin`) in the root folder of this repository. The file name does not matter.
+2. Run `./build-with-rom.sh`
+3. Install the APK for your device from `personal/`, open the app and give it the same disc, as with the public APK.
+
+**You need** Linux (or WSL) with JDK 17, Python 3.11+, a C++20 compiler, Git, and the Android SDK with NDK
+28.2.13676358 and CMake 3.22.1. The script checks these first and says what is missing.
+
+**When to use it.** The public APK prepares the game on the device with a small compiler (TinyCC): that takes time on
+a watch, and only the main program and the first stages are compiled; the code of the other stages is interpreted. This
+build translates every stage of disc 1 on the computer and compiles it with `clang -O2`, so there is nothing to prepare
+on the device. If the disc in the device is not the one the APK was built from, the app prepares it there as usual.
+
+```bash
+./build-with-rom.sh --target watch --abi armeabi-v7a   # one device, smaller APK
+./build-with-rom.sh --rom ~/discs/mgs1.chd             # a disc somewhere else
+./build-with-rom.sh --install SERIAL                   # also install it with adb
+```
+
+> [!WARNING]
+> **Keep that APK to yourself.** It contains code translated from your copy of the game. `personal/` is git-ignored, and
+> `scripts/check-no-game-data.sh` refuses the APK in a release. It does not contain the disc, and it does not update
+> itself. An APK signed with another key cannot replace the installed one: uninstall that first (this erases its saves),
+> or sign with your own key by passing `--signing FILE`.
+
 ## Building from source
 
 **Bring your own ROM.** No file in this repository or in any build contains code generated from the
 game: the translation (`engine/ps1Runtime/src/recompiled_out*`) is produced from *your* discs and is
 git-ignored. Without it the runtime builds with a stub and does not run the game. To build a
-playable copy for yourself, regenerate it from your discs with upstream's `scripts/build_alpha.sh`.
+playable desktop copy for yourself, regenerate it from your discs with upstream's `scripts/build_alpha.sh`.
 Surface effects recognize the game's animation scripts by SHA-256 identity only
 (`engine/ps1Runtime/src/games/mgs_animation_digests.inc`); the bytes are read from your RAM.
 
@@ -130,7 +162,8 @@ every unit with **libtcc** (TinyCC, shipped as the replaceable `libtcc.so`, sour
 SHA-256 of each object, the disc/translator identity and the compiler), then deletes the C sources,
 the configuration, the executable copy and the overlay images. Later launches verify the seal and
 relocate the objects in memory; a broken seal or an app update with another translator prepares the
-game again. `mgsPrepare prepare|compile|check` runs the same steps on the desktop.
+game again. On the device only the main program and the boot overlays are compiled; the other stages' overlay code
+runs in the runtime's MIPS interpreter. `mgsPrepare prepare|compile|check` runs the same steps on the desktop.
 
 **Wear OS / Android** (JDK 17, Android SDK 34, NDK 28.2.13676358, CMake 3.22.1):
 
@@ -161,7 +194,7 @@ To regenerate the translation from your own discs, follow upstream's `scripts/bu
 ### Continuous integration and releases
 
 - [`ci.yml`](.github/workflows/ci.yml) — Python checks, source-only engine build and unit tests
-  (stub game), plus an Android arm64 build of the watch and phone APKs.
+  (stub game), plus an Android build of the watch and phone APKs.
 - [`release.yml`](.github/workflows/release.yml) — on a `v*` tag, builds the watch and phone APKs,
   checks that no disc data or translated game function is packaged, and attaches them with the
   TinyCC source (`tinycc-43c7708-source.zip`, LGPL) and `SHA256SUMS` to the GitHub Release. The
