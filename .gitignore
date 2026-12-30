@@ -1,6 +1,10 @@
 /.local/
 /build*/
 /data/
+
+# ./build-with-rom.sh: the player's discs (extensions below) and the APKs with their code
+/personal/
+/*.cue
 /generated/
 __pycache__/
 *.pyc

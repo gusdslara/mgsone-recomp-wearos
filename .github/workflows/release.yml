@@ -81,17 +81,7 @@ jobs:
           cp android/companion/build/outputs/apk/release/companion-release*.apk "dist/mgsone-wearos-$TAG-phone$suffix.apk"
           # The game itself on an Android phone; "-phone" above is the disc-transfer companion.
           cp android/phone/build/outputs/apk/release/phone-release*.apk "dist/mgsone-wearos-$TAG-phone-game$suffix.apk"
-          for apk in dist/*.apk; do
-            if unzip -l "$apk" | grep -Ei '\.(bin|cue|iso|chd|img|mcd)$'; then echo "Game data in $apk" >&2; exit 1; fi
-            # No translated game function may be compiled into any native library.
-            rm -rf "$RUNNER_TEMP/libs" && mkdir -p "$RUNNER_TEMP/libs"
-            unzip -q -o "$apk" 'lib/*' -d "$RUNNER_TEMP/libs" 2>/dev/null || true
-            for so in $(find "$RUNNER_TEMP/libs" -name '*.so'); do
-              if strings "$so" | grep -Eq '^(func|overlay)_[0-9a-zA-Z]*800[0-9A-F]{5}'; then
-                echo "Translated game code in $apk ($so)" >&2; exit 1
-              fi
-            done
-          done
+          scripts/check-no-game-data.sh dist/*.apk
           # TinyCC is LGPL: its complete source travels with the binaries that carry libtcc.so.
           cp third_party/tinycc/source.zip "dist/tinycc-43c7708-source.zip"
           ls -la dist

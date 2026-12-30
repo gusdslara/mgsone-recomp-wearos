@@ -1,0 +1,2 @@
+MGS-PERSONAL-BUILD: contains code translated from the player's own disc; do not distribute
+Built by ./build-with-rom.sh for the owner of that disc. Never publish this APK.
