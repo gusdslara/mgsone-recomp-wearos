@@ -36,7 +36,7 @@ each for 64-bit (`arm64-v8a`) and 32-bit (`armeabi-v7a`) ARM:
 | File | What it is |
 | --- | --- |
 | `mgsone-wearos-<version>-watch.apk` | The game on the watch |
-| `mgsone-wearos-<version>-phone-game.apk` | The game on an Android phone |
+| `mgsone-wearos-<version>-phone-game.apk` | The game on an Android 7+ phone |
 | `mgsone-wearos-<version>-phone.apk` | Companion that only sends the disc to the watch |
 
 None of them contains code or data of the game: on the first launch the app translates and compiles **your** disc
