@@ -6,40 +6,18 @@
  * The Java class is set at compile time with CHD_JAVA_CLASS ("com/foo/Chd").
  */
 #include <jni.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <libchdr/chd.h>
+#include "chd_convert.h"
 
 #ifndef CHD_JAVA_CLASS
 #error "define CHD_JAVA_CLASS"
 #endif
 
-#define CD_FRAME 2352
-#define CD_TAG_V2 0x43485432 /* 'CHT2' */
-#define CD_TAG_V1 0x43485452 /* 'CHTR' */
+typedef struct { JNIEnv *env; jobject progress; jmethodID update; } Reporter;
 
-enum { E_OPEN = -1, E_NOTCD = -2, E_COOKED = -3, E_OUT = -4, E_READ = -5, E_WRITE = -6 };
-
-static int first_track(chd_file *chd, int *frames, char *type, size_t typelen) {
-    char meta[256];
-    uint32_t len = 0, tag = 0;
-    uint8_t flags = 0;
-    int track = 0;
-    if (chd_get_metadata(chd, CD_TAG_V2, 0, meta, sizeof(meta) - 1, &len, &tag, &flags) == CHDERR_NONE ||
-        chd_get_metadata(chd, CD_TAG_V1, 0, meta, sizeof(meta) - 1, &len, &tag, &flags) == CHDERR_NONE) {
-        meta[len < sizeof(meta) ? len : sizeof(meta) - 1] = 0;
-        char t[32] = {0};
-        if (sscanf(meta, "TRACK:%d TYPE:%31s", &track, t) == 2) {
-            const char *f = strstr(meta, "FRAMES:");
-            if (!f) return 0;
-            *frames = atoi(f + 7);
-            strncpy(type, t, typelen - 1);
-            type[typelen - 1] = 0;
-            return 1;
-        }
-    }
-    return 0;
+static void report(void *context, int percent) {
+    Reporter *r = (Reporter *) context;
+    (*r->env)->CallVoidMethod(r->env, r->progress, r->update, percent);
+    if ((*r->env)->ExceptionCheck(r->env)) (*r->env)->ExceptionClear(r->env);
 }
 
 static jint convert(JNIEnv *env, jclass cls, jstring jin, jstring jout, jobject progress) {
@@ -52,50 +30,8 @@ static jint convert(JNIEnv *env, jclass cls, jstring jin, jstring jout, jobject 
         update = (*env)->GetMethodID(env, pc, "update", "(I)V");
         if ((*env)->ExceptionCheck(env)) { (*env)->ExceptionClear(env); update = NULL; }
     }
-
-    chd_file *chd = NULL;
-    FILE *fo = NULL;
-    uint8_t *hunk = NULL;
-    int rc = 0;
-
-    if (chd_open(in, CHD_OPEN_READ, NULL, &chd) != CHDERR_NONE) { rc = E_OPEN; goto done; }
-    const chd_header *h = chd_get_header(chd);
-    int frames = 0;
-    char type[32];
-    if (!h || h->unitbytes < CD_FRAME || !first_track(chd, &frames, type, sizeof(type)) || frames <= 0) {
-        rc = E_NOTCD;
-        goto done;
-    }
-    if (strstr(type, "_RAW") == NULL) { rc = E_COOKED; goto done; }  /* MODE1/MODE2_FORM1: no raw sectors */
-
-    fo = fopen(out, "wb");
-    if (!fo) { rc = E_OUT; goto done; }
-    hunk = (uint8_t *) malloc(h->hunkbytes);
-    if (!hunk) { rc = E_READ; goto done; }
-
-    uint32_t per_hunk = h->hunkbytes / h->unitbytes;
-    int written = 0, last = -1;
-    for (uint32_t i = 0; i < h->totalhunks && written < frames; i++) {
-        if (chd_read(chd, i, hunk) != CHDERR_NONE) { rc = E_READ; goto done; }
-        for (uint32_t f = 0; f < per_hunk && written < frames; f++, written++) {
-            if (fwrite(hunk + (size_t) f * h->unitbytes, 1, CD_FRAME, fo) != CD_FRAME) { rc = E_WRITE; goto done; }
-        }
-        int pct = (int) ((long long) written * 100 / frames);
-        if (update && pct != last) {
-            last = pct;
-            (*env)->CallVoidMethod(env, progress, update, pct);
-            if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
-        }
-    }
-    if (written < frames) rc = E_READ;
-
-done:
-    if (fo) {
-        if (fclose(fo) != 0 && rc == 0) rc = E_WRITE;
-        if (rc != 0) remove(out);
-    }
-    free(hunk);
-    if (chd) chd_close(chd);
+    Reporter reporter = {env, progress, update};
+    const int rc = chd_to_bin(in, out, update ? report : NULL, &reporter);
     (*env)->ReleaseStringUTFChars(env, jin, in);
     (*env)->ReleaseStringUTFChars(env, jout, out);
     return rc;

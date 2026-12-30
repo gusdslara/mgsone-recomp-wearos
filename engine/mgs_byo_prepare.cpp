@@ -1,5 +1,7 @@
 #include "mgs_byo_prepare.h"
 
+#include "mgs_embedded_translation.h"
+
 #include <android/log.h>
 
 #include <algorithm>
@@ -149,8 +151,8 @@ void discFiles(const fs::path &disc, const fs::path &workDir, fs::path &cue,
 
 } // namespace
 
-std::unique_ptr<mgsbyo::LoadedTranslation>
-mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
+MgsTranslation mgsPrepareTranslation(SDL_Renderer *renderer,
+                                     const std::string &discPath) {
   const char *internal = SDL_GetAndroidInternalStoragePath();
   const fs::path filesDir = internal ? fs::path(internal) : fs::path(discPath).parent_path();
   const fs::path cacheDir = filesDir / "translation";
@@ -168,8 +170,19 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
     // beyond a 32-bit watch process and the +-32 MB reach of ARM calls.
     // Other stages run through the interpreter, as before.
     options.campaign = false;
-    identity = mgsbyo::translationIdentity(
-        mgsbyo::discExecutableDigest(options.image), options.campaign);
+    const std::string exeSha256 = mgsbyo::discExecutableDigest(options.image);
+    std::string refused;
+    if (const recomp_abi_module *embedded =
+            mgsLoadEmbeddedTranslation(exeSha256, refused)) {
+      ps1::abi::installModule(embedded);
+      LOGI("BYO: embedded translation matches this disc (%u functions); nothing to prepare",
+           embedded->function_count);
+      return MgsTranslation(embedded, [](const recomp_abi_module *) {}); // never unloaded
+    }
+    if (!refused.empty())
+      LOGI("BYO: embedded translation not used (%s); preparing on the device",
+           refused.c_str());
+    identity = mgsbyo::translationIdentity(exeSha256, options.campaign);
   } catch (const std::exception &e) {
     LOGE("BYO disc: %s", e.what());
     showError(renderer, e.what());
@@ -178,10 +191,11 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
 
   // Loading verifies the seal itself (hashing ~26 MB of objects takes about
   // half a second on a Cortex-A53/A55), so the usual launch checks it once.
-  const auto load = [&](std::string &reason) -> std::unique_ptr<mgsbyo::LoadedTranslation> {
+  const auto load = [&](std::string &reason) -> MgsTranslation {
     try {
       const auto started = std::chrono::steady_clock::now();
-      auto loaded = mgsbyo::loadTranslation(cacheDir, identity, ps1::abi::runtimeApi());
+      std::shared_ptr<mgsbyo::LoadedTranslation> loaded =
+          mgsbyo::loadTranslation(cacheDir, identity, ps1::abi::runtimeApi());
       if (const char *invalid = ps1::abi::validateModule(loaded->module()))
         throw std::runtime_error(invalid);
       ps1::abi::installModule(loaded->module());
@@ -189,7 +203,7 @@ mgsPrepareTranslation(SDL_Renderer *renderer, const std::string &discPath) {
            (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
                std::chrono::steady_clock::now() - started).count(),
            loaded->module()->function_count);
-      return loaded;
+      return MgsTranslation(loaded, loaded->module());
     } catch (const std::exception &e) {
       reason = e.what();
       LOGE("BYO load: %s", reason.c_str());

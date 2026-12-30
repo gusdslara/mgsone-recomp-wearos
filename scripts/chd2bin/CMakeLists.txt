@@ -1,0 +1,10 @@
+# The app's CHD reader for this computer (./build-with-rom.sh).
+cmake_minimum_required(VERSION 3.20)
+project(chd2bin C)
+set(CHDR_WANT_TESTS OFF CACHE BOOL "" FORCE)
+set(CHDR_WANT_RAW_DATA_SECTOR ON CACHE BOOL "" FORCE)
+set(INSTALL_STATIC_LIBS OFF CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF)
+add_subdirectory(../../externals/libchdr libchdr EXCLUDE_FROM_ALL)
+add_executable(chd2bin main.c)
+target_link_libraries(chd2bin PRIVATE chdr-static)

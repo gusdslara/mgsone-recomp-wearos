@@ -396,10 +396,11 @@ int SDL_main(int argc, char* argv[]) {
     }
     LOGI("Found MGS1 Disc 1: %s", discPath.c_str());
 
-    // Bring your own ROM: this binary carries no game code. It comes from the
+    // Bring your own ROM: public builds carry no game code. It comes from the
     // player's disc, translated and compiled here once, then loaded from the
-    // sealed cache. Declared before the game thread so it outlives it.
-    std::unique_ptr<mgsbyo::LoadedTranslation> translation =
+    // sealed cache; a personal build (./build-with-rom.sh) brings it compiled.
+    // Declared before the game thread so it outlives it.
+    const MgsTranslation translation =
         mgsPrepareTranslation(sdlRenderer, discPath);
     if (!translation) {
         SDL_DestroyRenderer(sdlRenderer);

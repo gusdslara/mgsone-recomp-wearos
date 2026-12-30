@@ -234,6 +234,7 @@ target_link_libraries(mgsbyo_device PUBLIC tcc)
 set(MGS_SOURCES
     engine/mgs_main.cpp
     engine/mgs_byo_prepare.cpp
+    engine/mgs_embedded_translation.cpp
     engine/mgs_wear_input.c
     ${FMT_SOURCES}
     ${PS1_RUNTIME_SOURCES}
@@ -257,6 +258,34 @@ if(ANDROID)
         ${android-lib}
         ${gles3-lib}
     )
+
+    # Personal builds only (./build-with-rom.sh): the translation of the player's
+    # own disc, compiled here instead of on the device. The folder holds the C
+    # that mgsPrepare writes plus identity.txt; it is never part of a checkout.
+    set(MGS_EMBEDDED_TRANSLATION "" CACHE PATH "Folder with the player's translation in C (personal builds only)")
+    if(MGS_EMBEDDED_TRANSLATION)
+        file(GLOB MGS_EMBEDDED_SRC CONFIGURE_DEPENDS "${MGS_EMBEDDED_TRANSLATION}/recompiled_out*.c")
+        if(NOT MGS_EMBEDDED_SRC OR NOT EXISTS "${MGS_EMBEDDED_TRANSLATION}/identity.txt")
+            message(FATAL_ERROR "MGS_EMBEDDED_TRANSLATION: no translation in ${MGS_EMBEDDED_TRANSLATION}")
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${MGS_EMBEDDED_TRANSLATION}/identity.txt")
+        file(STRINGS "${MGS_EMBEDDED_TRANSLATION}/identity.txt" MGS_EMBEDDED_IDENTITY LIMIT_COUNT 1)
+        # The app would refuse code from another translator at run time and
+        # prepare the game again: stop here instead.
+        file(STRINGS "${MGS_BYO_GENERATED_DIR}/mgsbyo/translator_id.h" MGS_BYO_ID_LINE REGEX "MGS_BYO_TRANSLATOR_ID")
+        string(REGEX MATCH "\"([0-9a-f]+)\"" MGS_BYO_ID_LINE "${MGS_BYO_ID_LINE}")
+        if(NOT MGS_EMBEDDED_IDENTITY MATCHES " translator=${CMAKE_MATCH_1}$")
+            message(FATAL_ERROR "The translation was made by another version of the translator; run ./build-with-rom.sh again")
+        endif()
+        add_library(mgsgame SHARED engine/mgs_embedded_module.c ${MGS_EMBEDDED_SRC})
+        target_include_directories(mgsgame PRIVATE "${PS1_RUNTIME_DIR}/include" "${MGS_EMBEDDED_TRANSLATION}")
+        target_compile_definitions(mgsgame PRIVATE "MGS_EMBEDDED_IDENTITY=\"${MGS_EMBEDDED_IDENTITY}\"")
+        # Same dialect as libtcc gets on the device; wrapping arithmetic and
+        # type punning through the context are part of the generated code.
+        target_compile_options(mgsgame PRIVATE -O2 -g0 ${MGS_ARCH_FLAGS} -fvisibility=hidden
+            -fwrapv -fno-strict-aliasing -w)
+        message(STATUS "Personal build: embedding the player's translation (${MGS_EMBEDDED_IDENTITY})")
+    endif()
 else()
     add_executable(mgsnative
         ${MGS_SOURCES}

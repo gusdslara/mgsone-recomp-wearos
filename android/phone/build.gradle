@@ -6,8 +6,11 @@ apply from: '../signing.gradle'
 // MGS1 for Android phones, played sideways with the same native runtime, touch controls and
 // gyro aim as the watch app (its Java sources are shared from ../wear). A separate
 // applicationId: the watch app and its companion share com.mgsnative.wear for the Data Layer.
-// Phones are 64-bit; -Pmgs.abis=arm64-v8a,armeabi-v7a adds 32-bit.
-def mgsAbis = (project.findProperty('mgs.abis') ?: 'arm64-v8a').toString().split(',')*.trim()
+// ABIs to build. Override with -Pmgs.abis=arm64-v8a for a faster single-ABI build.
+def mgsAbis = (project.findProperty('mgs.abis') ?: 'arm64-v8a,armeabi-v7a').toString().split(',')*.trim()
+// Personal build of the disc's owner (./build-with-rom.sh): the folder with their translation in C,
+// compiled into libmgsgame.so. Such an APK is marked, never updates itself and is never published.
+def personalTranslation = project.findProperty('mgs.personal')
 
 android {
     namespace "com.mgsnative.wear"
@@ -19,11 +22,12 @@ android {
         applicationId "com.mgsnative.phone"
         minSdkVersion 26
         targetSdkVersion 34
-        versionCode 6
-        versionName "0.2.2"
+        versionCode 7
+        versionName "0.2.3"
+        manifestPlaceholders = [updaterEnabled: personalTranslation ? "false" : "true"]
 
         ndk {
-            // arm64-v8a first: Galaxy Watch 4+ and Pixel Watch run 64-bit; v7a for older watches.
+            // arm64-v8a first; v7a for phones with a 32-bit system.
             abiFilters(*mgsAbis)
         }
 
@@ -31,6 +35,7 @@ android {
             cmake {
                 arguments "-DANDROID_STL=c++_static",
                           "-DMGS_COMPILE_JOBS=${project.findProperty('mgs.compileJobs') ?: 0}"
+                if (personalTranslation) arguments "-DMGS_EMBEDDED_TRANSLATION=${file(personalTranslation).absolutePath}"
                 cppFlags "-std=c++20 -fexceptions -frtti -O3 -DNDEBUG"
                 abiFilters(*mgsAbis)
             }
@@ -40,6 +45,11 @@ android {
     buildTypes {
         release {
             minifyEnabled false
+            if (personalTranslation) {
+                versionNameSuffix "-personal"
+                // Installable without a release key; ../signing.gradle's key wins when one is given.
+                if (signingConfig == null) signingConfig signingConfigs.debug
+            }
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -65,7 +75,7 @@ android {
             // PsyQ library signatures for the on-device analyzer (bring your own ROM).
             assets.srcDirs = [
                 '../../engine/ps1Analyzer/data'
-            ]
+            ] + (personalTranslation ? ['../../packaging/personal'] : [])
         }
     }
 
