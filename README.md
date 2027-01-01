@@ -1,32 +1,52 @@
 ﻿<h1 align="center">Midnight Ghost Stone — Wear OS</h1>
 
 <p align="center">
-  <b>Metal Gear Solid (PS1, USA) as a native static recompilation — on your wrist, phone-assisted, and on desktop.</b>
+  <b>Metal Gear Solid (PS1, USA) on your wrist and your phone, partly recompiled to native code.</b><br>
+  The main program and the first stages are compiled on your device; the other stages are interpreted,
+  unless you <a href="#build-with-your-own-rom-on-a-computer">compile them all on a computer</a>.
 </p>
 
 <p align="center">
   <a href="https://github.com/gusdslara/mgsone-recomp-wearos/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/gusdslara/mgsone-recomp-wearos?sort=semver"></a>
   <a href="https://github.com/gusdslara/mgsone-recomp-wearos/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/gusdslara/mgsone-recomp-wearos/actions/workflows/ci.yml/badge.svg"></a>
   <a href="LICENSE"><img alt="License: GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-blue"></a>
-  <img alt="Platforms" src="https://img.shields.io/badge/platforms-Wear%20OS%20%7C%20Android%20%7C%20Windows%20%7C%20Linux-informational">
+  <img alt="Platforms" src="https://img.shields.io/badge/releases-Wear%20OS%20%7C%20Android-informational">
 </p>
+
+**This is a fork of [mgsone-recomp](https://github.com/coccofresco/mgsone-recomp) (*Midnight Ghost Stone*) by
+coccofresco**, a desktop recompilation with a modern Vulkan presentation. For the game, the engine and the desktop
+version, go to the original. Our version adds:
+
+- a **Wear OS port** and an **Android phone** version, with an SDL3 / OpenGL ES frontend, for 32-bit and 64-bit ARM;
+- **touch and gyro controls** made for a round watch: floating stick, buttons on the bezel, aiming by wrist;
+- **translation on the device**: the app recompiles your own disc, so no download carries game code;
+- **disc transfer to the watch** by QR code, by the watch's own network, or from a phone companion app.
 
 <p align="center">
   <img src="watch_mgs_stealth_demo.png" alt="Metal Gear Solid running on a round Wear OS watch" width="420">
 </p>
 
 > [!IMPORTANT]
-> **You need your own, legally obtained copy of Metal Gear Solid (USA v1.0, SLUS-00594 / SLUS-00776).**
+> **Bring your own discs.** We do not host, include, send or link to disc images or BIOS files. You need your own,
+> legally obtained copy of Metal Gear Solid (USA v1.0, SLUS-00594 / SLUS-00776).
 > No build published here contains disc images, BIOS files, assets or code of the game, original or
 > recompiled: the game code is translated from your own disc. This is an unofficial fan project. It is **not affiliated
 > with, endorsed or sponsored by Konami**. *Metal Gear Solid* and all related names and marks are
 > trademarks of Konami Digital Entertainment; all other trademarks belong to their respective owners.
 
-This repository is a fork of **[coccofresco/mgsone-recomp](https://github.com/coccofresco/mgsone-recomp)**
-(the desktop recompilation, codename *Midnight Ghost Stone*) that adds a Wear OS port: an SDL3 /
-OpenGL ES frontend for round smartwatches, touch and gyro controls, an on-watch disc transfer
-screen and an optional phone companion app. The desktop Vulkan build from upstream is kept and
-released here as well.
+## How the game runs
+
+| Build | Main program | Stages of disc 1 |
+| --- | --- | --- |
+| APKs from the releases (watch and phone) | Recompiled on your device | Title, opening and the first stages (5 of 73 code overlays) recompiled; the rest runs in a MIPS interpreter |
+| APK you [build on a computer](#build-with-your-own-rom-on-a-computer) | Recompiled | All recompiled |
+| Desktop, built from source with your discs | Recompiled | See [upstream](https://github.com/coccofresco/mgsone-recomp) |
+
+The limit is there because the code of all stages does not fit in a 32-bit watch process. The PlayStation's video,
+sound and disc drive are reproduced by a runtime library.
+
+**What was tested:** first start and the opening on a Galaxy Watch7 (v0.2.0), and the start of the game on a Galaxy S23
+(November 2026). A complete playthrough is not on record on any device, and neither is a build with every stage compiled.
 
 ## Downloads
 
@@ -79,17 +99,18 @@ network by itself; Wear OS may still switch Wi-Fi back on while it is charging o
 
 - **Floating analog stick** — appears where your thumb touches the left half of the screen. Soft
   tilt walks quietly (no footsteps on metal grates), the outer ring sprints.
-- **Bezel controls** — transparent L/R triggers along the upper curve for weapons and items, the
-  four face buttons along the right arc, and a dedicated **CODEC** (Select) shortcut at the top.
-- **Gyro aiming** — in first-person view, tilt your wrist to look around and aim.
-- **Round-aware 4:3 presentation, locked 30 fps** — *Auto* (default) uses a smooth lens that keeps
-  the centre large and pulls the HUD corners inside the circle; *Full 4:3* inscribes the frame;
-  *Fill* zooms to the panel height. Double-tap **CODEC** to cycle. The game still ticks at its
-  original rate internally.
+- **Bezel controls** — L (items) and R (weapons) on the upper curve, Square, Circle and Cross along the right
+  edge, Triangle (first person) at the bottom, **CODEC** (Select) and START at the top. Icons show what each
+  button does at that moment.
+- **Gyro aiming** — in first-person view, tilt your wrist, or drag on the right side, to look around and aim.
+- **Round-aware picture** — the whole 4:3 frame inside the circle (default), or *Fill*, which zooms in and crops the
+  edges. Swipe up from the bottom rim for the menu: picture mode, gyro aim, START. The picture is presented at up
+  to 30 fps, as in the original; whether a watch keeps that pace in every stage was not measured.
 - **Disc 1 → Disc 2 change**, memory card saves and `.chd` support on the watch.
 
 ## Desktop features (from upstream)
 
+No desktop package is released here; use [upstream](https://github.com/coccofresco/mgsone-recomp) or build it from source.
 The desktop build runs the same recompiled game with a modern **Vulkan** presentation built
 around the original assets: original KMD/ZMD meshes and PCX textures, true 4K output with fixed
 16:9 framing, per-pixel lighting, ambient occlusion adapted from Godot / Intel ASSAO, modern
@@ -113,7 +134,7 @@ In the desktop launcher, choose both original USA v1.0 discs, **Verify and impor
 then **PLAY**. Game data is prepared locally from your discs.
 
 > [!WARNING]
-> Desktop packages inherit upstream's **untested alpha** status: a continuous start-to-finish
+> Desktop builds inherit upstream's **untested alpha** status: a continuous start-to-finish
 > playthrough and every boss fight are not certified. Keep in-game Codec saves as well as quick states.
 
 ## Build with your own ROM on a computer
@@ -206,8 +227,9 @@ To regenerate the translation from your own discs, follow upstream's `scripts/bu
 This project stands on a great deal of other people's work:
 
 - **[coccofresco/mgsone-recomp](https://github.com/coccofresco/mgsone-recomp)** — the Midnight Ghost
-  Stone desktop recompilation this fork is based on (AI-assisted, human-directed).
-- **[PS1Recomp](https://github.com/Dellareti/ps1-recomp)** by Italo Dell Areti — the static
+  Stone desktop recompilation this fork is based on. Its author describes it as AI-generated under human
+  direction.
+- **[PS1Recomp](https://github.com/PS1Recomp/ps1-recomp)** by Italo Dell Areti — the static
   recompiler and runtime foundation (GPL-3.0).
 - **[FoxdieTeam / mgs_reversing](https://github.com/FoxdieTeam/mgs_reversing)** — decompilation
   research behind the understanding of the game; the adapted texture module is attributed in source.
