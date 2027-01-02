@@ -126,6 +126,40 @@ TEST_F(PsyqHleTest, TasCanDeliverClockInsideBlockingWaitWithoutTimeout) {
   EXPECT_EQ(ctx.r[V0], 3u * 263u);
 }
 
+TEST_F(PsyqHleTest, BlockingVSyncSleepsBetweenHostEdgesInsteadOfPolling) {
+  using Clock = std::chrono::steady_clock;
+  unsigned iterations = 0;
+  HleConfig cfg;
+  cfg.drainCallbacks = [&] { ++iterations; };
+  configure(cfg);
+  const auto begin = Clock::now();
+  std::thread host([] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    psyq_state().vsyncCounter.fetch_add(1, std::memory_order_release);
+    notifyVBlankWaiters();
+  });
+  ctx.r[A0] = 0;
+  hle_VSync(&ctx);
+  const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(
+      Clock::now() - begin).count();
+  host.join();
+  EXPECT_EQ(ctx.r[V0], 263u);
+  // At most one wake-up per millisecond, however long a loaded machine takes.
+  EXPECT_LE(iterations, static_cast<unsigned>(waited) + 2u);
+}
+
+TEST_F(PsyqHleTest, BlockingVSyncCompletesWhenTheHostNeverNotifies) {
+  configure(HleConfig{});
+  std::thread host([] {
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    psyq_state().vsyncCounter.fetch_add(1, std::memory_order_release);
+  });
+  ctx.r[A0] = 0;
+  hle_VSync(&ctx);
+  host.join();
+  EXPECT_EQ(ctx.r[V0], 263u);
+}
+
 TEST_F(PsyqHleTest, TasClockQueryCanRendezvousWithoutForcingAnEdge) {
   unsigned boundaries = 0;
   HleConfig cfg;

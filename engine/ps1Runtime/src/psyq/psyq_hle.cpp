@@ -6,13 +6,28 @@
 #include "runtime/psyq/psyq_state.h"
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <fmt/format.h>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace ps1::psyq {
+
+namespace {
+// Blocking VSync sleeps here until the host publishes the next VBlank edge.
+std::mutex g_vblankWaitMutex;
+std::condition_variable g_vblankWaitCv;
+} // namespace
+
+void notifyVBlankWaiters() {
+  // Taking the mutex orders this after a waiter's predicate check, so an edge
+  // published between that check and the sleep is not missed.
+  { std::lock_guard<std::mutex> lock(g_vblankWaitMutex); }
+  g_vblankWaitCv.notify_all();
+}
 
 // Module-level config
 static HleConfig g_cfg;
@@ -135,7 +150,8 @@ static void traceRamSamplesAtFrameBoundary(recomp_context *ctx, int32_t mode,
 // Reads psyq_state().vsyncCounter, the C++-side singleton incremented by
 // the host VBlank thread (~60 Hz, ~16.6 ms period).  Each iteration:
 // drainOnce() pumps the BIOS callback queue (no-op fast path when empty),
-// then sleep 100 us to yield CPU before the next atomic poll.  A 1 s
+// then sleeps until notifyVBlankWaiters() or 1 ms, whichever comes first. CD
+// and autonomous-clock waiters keep the 100 us poll.  A 1 s
 // wall-clock deadline (~60 frames at 60 Hz) guards against deadlock when
 // the VBlank thread is not running.
 //
@@ -199,7 +215,17 @@ void hle_VSync(recomp_context *ctx) {
         // timeout, or the same input would replay differently after a pause.
         if (g_cfg.clockWaitCheckpoint)
           deadline += std::chrono::steady_clock::now() - checkpointStart;
-        std::this_thread::sleep_for(std::chrono::microseconds(100));
+        // CD streaming and autonomous clock waiters need the fine-grained
+        // drain above; everything else can sleep until the next VBlank edge.
+        if (state.cdClockDemand.load(std::memory_order_acquire) ||
+            state.autonomousClockWaiters.load(std::memory_order_acquire) != 0) {
+          std::this_thread::sleep_for(std::chrono::microseconds(100));
+        } else {
+          std::unique_lock<std::mutex> lock(g_vblankWaitMutex);
+          g_vblankWaitCv.wait_for(lock, std::chrono::milliseconds(1), [&] {
+            return counter.load(std::memory_order_acquire) >= target;
+          });
+        }
       }
       const uint32_t completed = counter.load(std::memory_order_acquire);
       // PsyQ defines the non-negative return as elapsed HSync time from the
