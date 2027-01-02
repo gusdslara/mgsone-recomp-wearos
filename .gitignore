@@ -22,3 +22,6 @@ __pycache__/
 *.mcd
 *.ps1s
 *.mgsc
+
+# Game bytes for local runtime tests (mgs_animation_signatures.py --test-bytes)
+engine/ps1Runtime/src/games/mgs_animation_signatures.inc
